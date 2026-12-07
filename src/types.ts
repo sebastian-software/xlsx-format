@@ -87,8 +87,18 @@ export interface WorksheetCellBudgetOptions {
 	maxWorksheetCells?: number;
 }
 
+/** Limits on materialized text in export operations. */
+export interface OutputLimitOptions {
+	/** Maximum output size in UTF-16 code units (default: 64 Mi). */
+	maxOutputChars?: number;
+}
+
 /** Options for reading/parsing workbook files */
 export interface ReadOptions extends CommonOptions, WorksheetCellBudgetOptions {
+	/** Maximum cumulative cell work across all XLSX sheets (default: 10,000,000). */
+	maxWorkbookCells?: number;
+	/** Maximum cumulative characters of generated or referenced worksheet text (default: 64 Mi). */
+	maxWorkbookTextChars?: number;
 	/** Input data type: "base64" for base64 string, "buffer" for Node Buffer, "array" for Uint8Array, "string" for plain text (CSV/HTML) */
 	type?: "base64" | "buffer" | "array" | "string";
 	/** If true, parse and store cell formulas */
@@ -125,6 +135,8 @@ export interface ReadOptions extends CommonOptions, WorksheetCellBudgetOptions {
 	UTC?: boolean;
 	/** Maximum number of ZIP central-directory entries to parse */
 	maxZipEntries?: number;
+	/** Maximum encoded length of a ZIP entry name (default: 4,096 bytes). */
+	maxZipEntryNameBytes?: number;
 	/** Maximum total uncompressed ZIP payload size across file entries */
 	maxTotalUncompressedBytes?: number;
 	/** Maximum uncompressed ZIP payload size for a single file entry */
@@ -147,6 +159,8 @@ export interface ReadOptions extends CommonOptions, WorksheetCellBudgetOptions {
 
 /** Options for writing/serializing workbook files */
 export interface WriteOptions extends CommonOptions, Sheet2CSVOpts, Sheet2HTMLOpts {
+	/** Maximum cumulative cell work across all XLSX sheets (default: 10,000,000). */
+	maxWorkbookCells?: number;
 	/** Output data type: "base64" for base64 string, "buffer" for Node Buffer, "array" for Uint8Array, "string" for plain text */
 	type?: "base64" | "buffer" | "array" | "string";
 	/** Output file format (default: "xlsx") */
@@ -544,7 +558,7 @@ export type ReadResult = WorkBook | BookSheetsResult | BookPropsResult | BookShe
 export type WriteResult = string | Uint8Array;
 
 /** Options for converting a worksheet to CSV */
-export interface Sheet2CSVOpts extends WorksheetCellBudgetOptions {
+export interface Sheet2CSVOpts extends WorksheetCellBudgetOptions, OutputLimitOptions {
 	/** Field separator (default: ",") */
 	FS?: string;
 	/** Record separator / row delimiter (default: "\n") */
@@ -572,7 +586,7 @@ export interface Sheet2CSVOpts extends WorksheetCellBudgetOptions {
 }
 
 /** Options for converting a worksheet to an HTML table string */
-export interface Sheet2HTMLOpts extends WorksheetCellBudgetOptions {
+export interface Sheet2HTMLOpts extends WorksheetCellBudgetOptions, OutputLimitOptions {
 	/** HTML id attribute for the table element */
 	id?: string;
 	/** If true, add contenteditable attribute to cells */
@@ -586,7 +600,7 @@ export interface Sheet2HTMLOpts extends WorksheetCellBudgetOptions {
 }
 
 /** Options for converting a worksheet to an array of JSON objects */
-export interface Sheet2JSONOpts extends WorksheetCellBudgetOptions {
+export interface Sheet2JSONOpts extends WorksheetCellBudgetOptions, OutputLimitOptions {
 	/** "A" for column-letter keys, number for 1-indexed row keys, string[] for custom headers */
 	header?: "A" | number | string[];
 	/** Restrict output to a specific range (Range object, A1 string, or row number) */
@@ -630,7 +644,7 @@ export interface HTML2SheetOpts extends WorksheetCellBudgetOptions {
 }
 
 /** Options for extracting formulas from a worksheet. */
-export type Sheet2FormulaeOpts = WorksheetCellBudgetOptions;
+export type Sheet2FormulaeOpts = WorksheetCellBudgetOptions & OutputLimitOptions;
 
 /** Options for creating a worksheet from a 2D array (Array of Arrays) */
 export interface AOA2SheetOpts extends CommonOptions {
@@ -653,7 +667,7 @@ export interface AOA2SheetOpts extends CommonOptions {
 }
 
 /** Options for creating a worksheet from an array of JSON objects */
-export interface JSON2SheetOpts extends CommonOptions {
+export interface JSON2SheetOpts extends CommonOptions, WorksheetCellBudgetOptions {
 	/** Explicit header row keys (overrides object key order) */
 	header?: string[];
 	/** If true, do not emit a header row */

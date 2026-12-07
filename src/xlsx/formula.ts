@@ -67,7 +67,8 @@ const wholeColumnRegex =
 	/(^|[^.\w])(\$?)([A-Z]{1,2}|[A-W][A-Z]{2}|X[A-E][A-Z]|XF[A-D]):(\$?)([A-Z]{1,2}|[A-W][A-Z]{2}|X[A-E][A-Z]|XF[A-D])(?![\w.(![])/g;
 const wholeRowRegex =
 	/(^|[^.\w])(\$?)(10[0-3]\d{4}|104[0-7]\d{3}|1048[0-4]\d{2}|10485[0-6]\d|104857[0-6]|[1-9]\d{0,5}):(\$?)(10[0-3]\d{4}|104[0-7]\d{3}|1048[0-4]\d{2}|10485[0-6]\d|104857[0-6]|[1-9]\d{0,5})(?![\w.(![])/g;
-const protectedFormulaTokenRegex = /("(?:[^"]|"")*"|'(?:[^']|'')*'!|[A-Za-z_][\w.]*(?::[A-Za-z_][\w.]*)?!|\[[^\]]*\])/g;
+const sheetReference = /[A-Za-z_][\w.]*(?::[A-Za-z_][\w.]*)?!/y;
+const identifierCharacter = /[\w.]/;
 
 /**
  * Convert A1-style formula references to R1C1-style.
@@ -123,10 +124,46 @@ export function shiftFormulaStr(f: string, delta: CellAddress): string {
 				return prefix + (shiftedColumn && shiftedRow ? shiftedColumn + shiftedRow : "#REF!");
 			});
 
-	return f
-		.split(protectedFormulaTokenRegex)
-		.map((segment, index) => (index % 2 === 0 ? shiftReferences(segment) : segment))
-		.join("");
+	const parts: string[] = [];
+	let unprotectedStart = 0;
+	let cursor = 0;
+	while (cursor < f.length) {
+		const start = cursor;
+		const character = f[cursor++];
+		if (character === '"' || character === "'") {
+			while (cursor < f.length) {
+				if (f[cursor++] !== character) {
+					continue;
+				}
+				if (f[cursor] !== character) {
+					break;
+				}
+				++cursor;
+			}
+			if (character === "'" && f[cursor] === "!") {
+				++cursor;
+			}
+		} else if (character === "[") {
+			const end = f.indexOf("]", cursor);
+			cursor = end === -1 ? f.length : end + 1;
+		} else if (identifierCharacter.test(character)) {
+			sheetReference.lastIndex = start;
+			if (sheetReference.test(f)) {
+				cursor = sheetReference.lastIndex;
+			} else {
+				while (cursor < f.length && identifierCharacter.test(f[cursor])) {
+					++cursor;
+				}
+				continue;
+			}
+		} else {
+			continue;
+		}
+		parts.push(shiftReferences(f.slice(unprotectedStart, start)), f.slice(start, cursor));
+		unprotectedStart = cursor;
+	}
+	parts.push(shiftReferences(f.slice(unprotectedStart)));
+	return parts.join("");
 }
 
 /**

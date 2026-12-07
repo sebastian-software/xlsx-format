@@ -11,7 +11,7 @@ import {
 	getOrCreateCell,
 } from "../utils/cell.js";
 import { clampLargeExportRange } from "../utils/export-range.js";
-import { DEFAULT_MAX_EXPORT_CELLS, WorksheetCellBudget } from "../utils/worksheet-budget.js";
+import { DEFAULT_MAX_EXPORT_CELLS, DEFAULT_MAX_TEXT_CHARS, WorksheetCellBudget } from "../utils/worksheet-budget.js";
 
 /**
  * Create a new blank workbook, optionally containing an initial worksheet.
@@ -419,6 +419,7 @@ export function sheetToFormulae(ws: WorkSheet, opts?: Sheet2FormulaeOpts): strin
 		return [];
 	}
 	const budget = new WorksheetCellBudget(opts?.maxWorksheetCells, DEFAULT_MAX_EXPORT_CELLS);
+	const outputBudget = new WorksheetCellBudget(opts?.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
 	const r = clampLargeExportRange(ws, safeDecodeRange(ws["!ref"]), budget);
 	if (!r) {
 		return [];
@@ -444,6 +445,7 @@ export function sheetToFormulae(ws: WorkSheet, opts?: Sheet2FormulaeOpts): strin
 			// For array formulas, use the range as the ref; skip non-origin cells
 			if (x.F != null) {
 				ref = x.F;
+				outputBudget.check("formula export reference character", ref.length);
 				if (!x.f) {
 					continue;
 				}
@@ -470,6 +472,7 @@ export function sheetToFormulae(ws: WorkSheet, opts?: Sheet2FormulaeOpts): strin
 			} else {
 				val = "" + x.v;
 			}
+			outputBudget.charge("formula export character", ref.length + 1 + val.length);
 			cmds.push(ref + "=" + val);
 		}
 	}

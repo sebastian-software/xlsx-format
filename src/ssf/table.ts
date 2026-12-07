@@ -1,3 +1,5 @@
+import { XlsxError } from "../errors.js";
+
 /**
  * Initialize the built-in Excel number format table.
  *
@@ -46,7 +48,15 @@ export function initFormatTable(t?: Record<number, string>): Record<number, stri
 }
 
 /** Default number format table, initialized with standard Excel formats */
-export let formatTable: Record<number, string> = initFormatTable();
+export const builtinFormatTable: Readonly<Record<number, string>> = Object.freeze(initFormatTable());
+export let formatTable: Record<number, string> = { ...builtinFormatTable };
+
+export function assertNumberFormatLength(format: string): void {
+	const maxLength = 255;
+	if (format.length > maxLength) {
+		throw new XlsxError("LIMIT_EXCEEDED", "Number format exceeds the " + maxLength + "-character limit");
+	}
+}
 
 /**
  * Mapping from locale-dependent format IDs to their base-table equivalents.
@@ -140,6 +150,7 @@ export const DEFAULT_FORMAT_STRINGS: Record<number, string> = {
  * @returns The format index where the string was registered
  */
 export function loadFormat(fmt: string, idx?: number): number {
+	assertNumberFormatLength(fmt);
 	if (typeof idx !== "number") {
 		idx = Number(idx) || -1;
 		// 0x0188 = 392, the maximum number of format entries
@@ -181,5 +192,18 @@ export function loadFormatTable(tbl: Record<number, string>): void {
  * Called before read/write operations to ensure a clean state.
  */
 export function resetFormatTable(): void {
-	formatTable = initFormatTable();
+	formatTable = { ...builtinFormatTable };
+}
+
+/** Resolve an XLSX format ID independently of the global formatter registry. */
+export function workbookNumberFormat(id: number, table?: Record<number, string>): string {
+	const fallback = DEFAULT_FORMAT_MAP[id];
+	return (
+		table?.[id] ??
+		builtinFormatTable[id] ??
+		table?.[fallback] ??
+		builtinFormatTable[fallback] ??
+		DEFAULT_FORMAT_STRINGS[id] ??
+		"General"
+	);
 }

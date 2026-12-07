@@ -39,7 +39,7 @@
 		"test:watch": "vitest",
 		"test:coverage": "vitest run --coverage",
 		"verify": "pnpm run format:check && pnpm run lint && pnpm run check && pnpm run test:coverage && pnpm run package:check && pnpm --filter docs build",
-		"package:check": "pnpm run build && pnpm dlx publint && pnpm dlx @arethetypeswrong/cli --pack . && pnpm run smoke:exports",
+		"package:check": "pnpm run build && pnpm exec publint && pnpm exec attw --pack . && pnpm run smoke:exports",
 		"smoke:exports": "node scripts/smoke-exports.mjs",
 		"generate-fixtures": "tsx src/__fixtures__/generate.ts",
 		"lint": "eslint src/",
@@ -49,6 +49,7 @@
 		"prepare": "husky"
 	},
 	"devDependencies": {
+		"@arethetypeswrong/cli": "0.18.5",
 		"@types/node": "^26.5.0",
 		"@vitest/coverage-v8": "^5.0.0",
 		"eslint": "^10.10.0",
@@ -56,6 +57,7 @@
 		"husky": "^9.1.7",
 		"lint-staged": "^17.5.0",
 		"oxfmt": "0.67.0",
+		"publint": "0.3.25",
 		"tsdown": "^0.23.0",
 		"tsx": "^4.23.13",
 		"typescript": "^6.0.3",

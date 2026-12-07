@@ -12,6 +12,8 @@ export interface ZipArchive {
 export interface ZipReadOptions {
 	/** Maximum number of central-directory entries to parse. */
 	maxZipEntries?: number;
+	/** Maximum encoded length of a ZIP entry name. */
+	maxZipEntryNameBytes?: number;
 	/** Maximum total uncompressed size across file entries. */
 	maxTotalUncompressedBytes?: number;
 	/** Maximum uncompressed size for a single file entry. */
@@ -22,6 +24,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 const DEFAULT_MAX_ZIP_ENTRIES = 10000;
+const DEFAULT_MAX_ZIP_ENTRY_NAME_BYTES = 4096;
 const DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
 const DEFAULT_MAX_ENTRY_UNCOMPRESSED_BYTES = 256 * 1024 * 1024;
 
@@ -33,8 +36,23 @@ function asciiLower(path: string): string {
 	return path.replace(/[A-Z]/g, (character) => character.toLowerCase());
 }
 
+const foldedNames = new WeakMap<ZipArchive, Map<string, string | null>>();
+
+function foldedZipNames(archive: ZipArchive): Map<string, string | null> {
+	let names = foldedNames.get(archive);
+	if (!names) {
+		names = new Map();
+		for (const name of Object.keys(archive.files)) {
+			const key = asciiLower(stripLeadingSlash(name));
+			names.set(key, names.has(key) ? null : name);
+		}
+		foldedNames.set(archive, names);
+	}
+	return names;
+}
+
 /** Resolve an OPC part name using exact, leading-slash, then ASCII case-insensitive matching. */
-function resolveZipPath(archive: ZipArchive, path: string): string | null {
+export function resolveZipPath(archive: ZipArchive, path: string): string | null {
 	if (Object.hasOwn(archive.files, path)) {
 		return path;
 	}
@@ -43,14 +61,11 @@ function resolveZipPath(archive: ZipArchive, path: string): string | null {
 		return alternate;
 	}
 
-	const foldedPath = asciiLower(stripLeadingSlash(path));
-	const matches = Object.keys(archive.files).filter(
-		(candidate) => asciiLower(stripLeadingSlash(candidate)) === foldedPath,
-	);
-	if (matches.length > 1) {
-		throw new XlsxError("DUPLICATE", `Ambiguous ZIP entry path ${path} matches ${matches.join(", ")}`);
+	const match = foldedZipNames(archive).get(asciiLower(stripLeadingSlash(path)));
+	if (match === null) {
+		throw new XlsxError("DUPLICATE", "Ambiguous ZIP entry path " + path);
 	}
-	return matches[0] || null;
+	return match ?? null;
 }
 
 // -- ZIP format signatures (little-endian magic numbers) --
@@ -138,6 +153,11 @@ function writeU32(buf: Uint8Array, off: number, val: number): void {
  */
 export async function zipRead(data: Uint8Array, opts?: ZipReadOptions): Promise<ZipArchive> {
 	const maxZipEntries = optionLimit(opts?.maxZipEntries, DEFAULT_MAX_ZIP_ENTRIES, "maxZipEntries");
+	const maxNameBytes = optionLimit(
+		opts?.maxZipEntryNameBytes,
+		DEFAULT_MAX_ZIP_ENTRY_NAME_BYTES,
+		"maxZipEntryNameBytes",
+	);
 	const maxTotalUncompressedBytes = optionLimit(
 		opts?.maxTotalUncompressedBytes,
 		DEFAULT_MAX_TOTAL_UNCOMPRESSED_BYTES,
@@ -213,6 +233,9 @@ export async function zipRead(data: Uint8Array, opts?: ZipReadOptions): Promise<
 		const compSize = readU32At(data, pos + 20, "central directory compressed size");
 		const uncompSize = readU32At(data, pos + 24, "central directory uncompressed size");
 		const nameLen = readU16At(data, pos + 28, "central directory file name length");
+		if (nameLen > maxNameBytes) {
+			throw new XlsxError("LIMIT_EXCEEDED", "ZIP entry name exceeds limit " + maxNameBytes);
+		}
 		const extraLen = readU16At(data, pos + 30, "central directory extra length");
 		const commentLen = readU16At(data, pos + 32, "central directory comment length");
 		const diskStart = readU16At(data, pos + 34, "central directory disk start");
@@ -461,6 +484,9 @@ export function zipReadString(archive: ZipArchive, path: string): string | null 
  * @param content - String content to encode as UTF-8
  */
 export function zipAddString(archive: ZipArchive, path: string, content: string): void {
+	if (!Object.hasOwn(archive.files, path)) {
+		foldedNames.delete(archive);
+	}
 	archive.files[path] = encoder.encode(content);
 }
 

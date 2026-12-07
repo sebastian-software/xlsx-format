@@ -1,3 +1,4 @@
+import { elementText, firstElement, scanElements } from "../xml/scan.js";
 import {
 	BErr,
 	RBErr,
@@ -14,18 +15,19 @@ import { unescapeXml, escapeXml } from "../xml/escape.js";
 import { writeXmlElement } from "../xml/writer.js";
 import { XMLNS_main, RELS as RELTYPE } from "../xml/namespaces.js";
 import { assertXmlCountWithinLimit, assertXmlPartLimits, DEFAULT_MAX_WORKSHEET_ROWS } from "../xml/limits.js";
-import { safeDecodeRange, encodeRange, encodeCell, decodeCell } from "../utils/cell.js";
+import { safeDecodeRange, encodeRange, encodeCell, decodeCell, worksheetCells } from "../utils/cell.js";
 import { formatNumber, getDateTimeFormatKind } from "../ssf/format.js";
-import { formatTable } from "../ssf/table.js";
+import { workbookNumberFormat } from "../ssf/table.js";
 import { dateToSerialNumber, serialNumberToDate } from "../utils/date.js";
-import { normalizeRichTextXml, parseStringItem, type SST, type XLString } from "./shared-strings.js";
+import { safeRichTextXml, parseStringItem, type SST, type XLString } from "./shared-strings.js";
 import type { StylesData } from "./styles.js";
 import { getCellStyleIndex, getStyleFromXf } from "./styles.js";
 import type { Relationships } from "../opc/relationships.js";
-import { clampLargeExportRange } from "../utils/export-range.js";
+import { rangeCellCount } from "../utils/export-range.js";
 import {
 	DEFAULT_MAX_EXPORT_CELLS,
 	DEFAULT_MAX_IMPORT_CELLS,
+	DEFAULT_MAX_TEXT_CHARS,
 	WorksheetCellBudget,
 	worksheetOptionLimit,
 	XLSX_MAX_COLUMNS,
@@ -38,9 +40,7 @@ const mergecregex = /<(?:\w+:)?mergeCell ref=["'][A-Z0-9:]+['"]\s*[/]?>/g;
 const hlinkregex = /<(?:\w+:)?hyperlink [^<>]*>/gm;
 const dimregex = /"(\w*:\w*)"/;
 const colregex = /<(?:\w+:)?col\b[^<>]*[/]?>/g;
-const afregex = /<(?:\w:)?autoFilter[^>]*([/]|>([\s\S]*)<\/(?:\w:)?autoFilter)>/g;
 const marginregex = /<(?:\w+:)?pageMargins[^<>]*\/>/g;
-const sheetViewRegex = /<(?:\w+:)?sheetView\b[^>]*(?:\/>|>[\s\S]*?<\/(?:\w+:)?sheetView>)/;
 
 /** Parse the <dimension> element to set the sheet reference range */
 function parseWorksheetXml_dim(ws: WorkSheet, s: string): void {
@@ -83,8 +83,8 @@ function serializeWorksheetXml_error(value: unknown): string {
 
 /** Parse <autoFilter> element extracting the filter reference range */
 function parseWorksheetXml_autofilter(data: string, opts?: any): { ref: string } {
-	const tag = parseXmlTag(data.match(/<[^>]*>/)?.[0] || "", undefined, undefined, opts);
-	return { ref: tag.ref || "" };
+	const tag = parseXmlTag(data, undefined, undefined, opts);
+	return { ref: unescapeXml(tag.ref ?? "") };
 }
 
 /** Parse <col> elements to populate column width and hidden state */
@@ -121,15 +121,16 @@ function parseWorksheetXml_cols(columns: ColInfo[], cols: string[], budget: Work
 }
 
 function parseWorksheetXml_views(data: string, opts?: any): SheetView[] | undefined {
-	const match = data.match(sheetViewRegex);
+	const match = firstElement(data, "sheetView");
 	if (!match) {
 		return undefined;
 	}
-	const pane = match[0].match(/<(?:\w+:)?pane\b[^>]*\/>/);
+	const viewContent = data.slice(match.contentStart, match.contentEnd);
+	const pane = firstElement(viewContent, "pane");
 	if (!pane) {
 		return undefined;
 	}
-	const tag = parseXmlTag(pane[0], undefined, undefined, opts);
+	const tag = parseXmlTag(viewContent.slice(pane.start, pane.contentStart), undefined, undefined, opts);
 	if (tag.state !== "frozen") {
 		return undefined;
 	}
@@ -141,7 +142,7 @@ function parseWorksheetXml_views(data: string, opts?: any): SheetView[] | undefi
 		view.ySplit = parseFloat(tag.ySplit);
 	}
 	if (tag.topLeftCell) {
-		view.topLeftCell = tag.topLeftCell;
+		view.topLeftCell = unescapeXml(tag.topLeftCell);
 	}
 	if (tag.activePane === "topRight" || tag.activePane === "bottomLeft" || tag.activePane === "bottomRight") {
 		view.activePane = tag.activePane;
@@ -211,6 +212,10 @@ function parseWorksheetXml_hlinks(
 						target = rel.Target;
 					}
 				}
+				opts.textBudget.charge(
+					"worksheet hyperlink character",
+					target.length + (tag.location?.length ?? 0) + (tag.tooltip?.length ?? 0),
+				);
 				if (tag.location) {
 					target += "#" + tag.location;
 				}
@@ -224,7 +229,6 @@ function parseWorksheetXml_hlinks(
 }
 
 /** Regex to match <c> (cell) elements, capturing inner content */
-const cellregex = /<(?:\w+:)?c\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g;
 const cellReferenceRegex = /^([A-Z]+)([1-9]\d*)$/;
 
 function parseWorksheetCellColumn(ref: string, expectedRow: number): number {
@@ -271,23 +275,20 @@ function parseSheetData(
 	const sharedFormulas = new Map<string, { formula: string; origin: string }>();
 	const pendingSharedFormulas: { cell: CellObject; ref: string; si: string }[] = [];
 	const unresolvedSharedFormulaIds = new Set<string>();
+	const expandFormula = (master: { formula: string; origin: string }, ref: string): string => {
+		const textBudget: WorksheetCellBudget = opts.textBudget;
+		textBudget.charge("expanded formula character", master.formula.length);
+		const origin = decodeCell(master.origin);
+		const target = decodeCell(ref);
+		const formula = shiftFormulaStr(master.formula, { r: target.r - origin.r, c: target.c - origin.c });
+		textBudget.charge("expanded formula character", Math.max(0, formula.length - master.formula.length));
+		return formula;
+	};
 
-	// Split by </row> boundaries to isolate each row's content
-	const rows = sdata.split(/<\/(?:\w+:)?row>/);
-
-	for (let ri = 0; ri < rows.length; ++ri) {
-		const rowStr = rows[ri];
-		if (!rowStr) {
-			continue;
-		}
-
-		// Find the <row> tag to get the row number
-		const rowTagMatch = rowStr.match(/<(?:\w+:)?row\b[^>]*>/);
-		if (!rowTagMatch) {
-			continue;
-		}
+	for (const row of scanElements(sdata, "row")) {
 		assertXmlCountWithinLimit("worksheet row", ++rowCount, maxWorksheetRows);
-		const rowTag = parseXmlTag(rowTagMatch[0], undefined, undefined, opts);
+		const rowTag = parseXmlTag(sdata.slice(row.start, row.contentStart), undefined, undefined, opts);
+		const rowStr = sdata.slice(row.contentStart, row.contentEnd);
 		// Row numbers in XML are 1-based
 		const R = parseInt(rowTag.r, 10) - 1;
 		if (!Number.isSafeInteger(R) || R < 0 || R >= XLSX_MAX_ROWS) {
@@ -319,25 +320,30 @@ function parseSheetData(
 		// are found and count every inspected cell against the safety limit.
 		if (!rowIsWithinLimit) {
 			if (opts.cellFormula !== false && unresolvedSharedFormulaIds.size > 0) {
-				cellregex.lastIndex = 0;
-				let skippedCellMatch;
-				while ((skippedCellMatch = cellregex.exec(rowStr))) {
+				for (const skippedCell of scanElements(rowStr, "c")) {
 					budget.charge("worksheet cell", 1);
 					const skippedCellTag = parseXmlTag(
-						skippedCellMatch[0].match(/<(?:\w+:)?c\b[^>]*/)?.[0] + ">" || "",
+						rowStr.slice(skippedCell.start, skippedCell.contentStart),
 						undefined,
 						undefined,
 						opts,
 					);
 					const skippedRef = skippedCellTag.r;
-					const skippedCellValue = skippedCellMatch[1] || "";
-					const skippedFormulaTagMatch = skippedCellValue.match(/<(?:\w+:)?f\b[^>]*>/);
-					const skippedFormulaMatch = skippedCellValue.match(/<(?:\w+:)?f\b[^>]*>([\s\S]*?)<\/(?:\w+:)?f>/);
-					if (!skippedRef || !skippedFormulaTagMatch || !skippedFormulaMatch?.[1]) {
+					const skippedCellValue = rowStr.slice(skippedCell.contentStart, skippedCell.contentEnd);
+					const skippedFormula = firstElement(skippedCellValue, "f");
+					if (!skippedRef || !skippedFormula || skippedFormula.contentStart === skippedFormula.contentEnd) {
 						continue;
 					}
 					parseWorksheetCellColumn(skippedRef, R);
-					const skippedFormulaTag = parseXmlTag(skippedFormulaTagMatch[0], undefined, undefined, opts);
+					if (skippedFormula.contentEnd - skippedFormula.contentStart > 8192 * 8) {
+						throw new XlsxError("LIMIT_EXCEEDED", "Worksheet formula exceeds the 8,192-character limit");
+					}
+					const skippedFormulaTag = parseXmlTag(
+						skippedCellValue.slice(skippedFormula.start, skippedFormula.contentStart),
+						undefined,
+						undefined,
+						opts,
+					);
 					if (skippedFormulaTag.t !== "shared" || skippedFormulaTag.si == null) {
 						continue;
 					}
@@ -345,8 +351,14 @@ function parseSheetData(
 					if (!unresolvedSharedFormulaIds.has(si)) {
 						continue;
 					}
+					const formula = unescapeXml(
+						skippedCellValue.slice(skippedFormula.contentStart, skippedFormula.contentEnd),
+					);
+					if (formula.length > 8192) {
+						throw new XlsxError("LIMIT_EXCEEDED", "Worksheet formula exceeds the 8,192-character limit");
+					}
 					sharedFormulas.set(si, {
-						formula: unescapeXml(skippedFormulaMatch[1]),
+						formula,
 						origin: skippedRef,
 					});
 					unresolvedSharedFormulaIds.delete(si);
@@ -359,12 +371,10 @@ function parseSheetData(
 		}
 
 		// Parse cells in this row
-		cellregex.lastIndex = 0;
-		let cellMatch;
-		while ((cellMatch = cellregex.exec(rowStr))) {
+		for (const cellMatch of scanElements(rowStr, "c")) {
 			budget.charge("worksheet cell", 1);
 			const cellTag = parseXmlTag(
-				cellMatch[0].match(/<(?:\w+:)?c\b[^>]*/)?.[0] + ">" || "",
+				rowStr.slice(cellMatch.start, cellMatch.contentStart),
 				undefined,
 				undefined,
 				opts,
@@ -394,18 +404,14 @@ function parseSheetData(
 			const cellType = cellTag.t || "n";
 			// s = style index
 			const cellStyle = cellTag.s ? parseInt(cellTag.s, 10) : 0;
-			const cellValue = cellMatch[1] || "";
+			const cellValue = rowStr.slice(cellMatch.contentStart, cellMatch.contentEnd);
 
 			let cell: CellObject;
 
 			// Extract <v> (value), <f> (formula), and <is> (inline string) sub-elements
-			const vMatch = cellValue.match(/<(?:\w+:)?v>([\s\S]*?)<\/(?:\w+:)?v>/);
-			const fTagMatch = cellValue.match(/<(?:\w+:)?f\b[^>]*>/);
-			const fMatch = cellValue.match(/<(?:\w+:)?f\b[^>]*>([\s\S]*?)<\/(?:\w+:)?f>/);
-			const isMatch = cellValue.match(/<(?:\w+:)?is\b[^>]*>([\s\S]*?)<\/(?:\w+:)?is\s*>/);
-			const preserveFormula = fTagMatch != null && opts.cellFormula !== false;
-
-			const v = vMatch ? vMatch[1] : null;
+			const v = elementText(cellValue, "v") ?? null;
+			const fMatch = firstElement(cellValue, "f");
+			const preserveFormula = fMatch != null && opts.cellFormula !== false;
 
 			switch (cellType) {
 				case "s": // shared string - value is an index into the SST
@@ -421,9 +427,10 @@ function parseSheetData(
 				case "str": // formula result that is a string
 					cell = { t: "s", v: v ? unescapeXml(v) : "" };
 					break;
-				case "inlineStr":
-					if (isMatch) {
-						const inlineString = parseStringItem(isMatch[1], opts);
+				case "inlineStr": {
+					const inlineText = elementText(cellValue, "is");
+					if (inlineText !== undefined) {
+						const inlineString = parseStringItem(inlineText, opts);
 						cell = { t: "s", v: inlineString.t };
 						if (inlineString.r !== undefined) {
 							cell.r = inlineString.r;
@@ -435,6 +442,7 @@ function parseSheetData(
 						cell = { t: "s", v: "" };
 					}
 					break;
+				}
 				case "b": // boolean
 					cell = { t: "b", v: v === "1" };
 					break;
@@ -465,7 +473,7 @@ function parseSheetData(
 			if (styles) {
 				const xf = styles.CellXf[cellStyle];
 				if (xf) {
-					const numberFormat = styles.NumberFmt[xf.numFmtId] || formatTable[xf.numFmtId];
+					const numberFormat = workbookNumberFormat(xf.numFmtId, styles.NumberFmt);
 					if (cellStyle > 0 || xf.numFmtId !== 0) {
 						cell.XF = { numFmtId: xf.numFmtId, numFmt: numberFormat };
 					}
@@ -484,9 +492,19 @@ function parseSheetData(
 			}
 
 			// Extract formula
-			if (fTagMatch && opts.cellFormula !== false) {
-				const fTag = parseXmlTag(fTagMatch[0], undefined, undefined, opts);
-				const formula = fMatch ? unescapeXml(fMatch[1]) : undefined;
+			if (fMatch && opts.cellFormula !== false) {
+				const fTag = parseXmlTag(
+					cellValue.slice(fMatch.start, fMatch.contentStart),
+					undefined,
+					undefined,
+					opts,
+				);
+				const formula = fMatch.selfClosing
+					? undefined
+					: unescapeXml(cellValue.slice(fMatch.contentStart, fMatch.contentEnd));
+				if (formula && formula.length > 8192) {
+					throw new XlsxError("LIMIT_EXCEEDED", "Worksheet formula exceeds the 8,192-character limit");
+				}
 				if (fTag.t === "shared" && fTag.si != null) {
 					const si = String(fTag.si);
 					if (formula) {
@@ -496,12 +514,7 @@ function parseSheetData(
 					} else {
 						const master = sharedFormulas.get(si);
 						if (master) {
-							const origin = decodeCell(master.origin);
-							const target = decodeCell(ref);
-							cell.f = shiftFormulaStr(master.formula, {
-								r: target.r - origin.r,
-								c: target.c - origin.c,
-							});
+							cell.f = expandFormula(master, ref);
 						} else {
 							pendingSharedFormulas.push({ cell, ref, si });
 							unresolvedSharedFormulaIds.add(si);
@@ -511,7 +524,7 @@ function parseSheetData(
 					cell.f = formula;
 				}
 				if (fTag.t === "array" && fTag.ref) {
-					cell.F = fTag.ref; // Array formula range
+					cell.F = unescapeXml(fTag.ref); // Array formula range
 					const cellMetadata = cellTag.cm ? opts.xlmeta?.Cell?.[Number(cellTag.cm) - 1] : undefined;
 					cell.D = fTag.dt === "1" || cellMetadata?.type === "XLDAPR";
 				}
@@ -520,7 +533,7 @@ function parseSheetData(
 			// Format the cell value as display text
 			if (cell.t === "n") {
 				const numFmtId = cell.XF?.numFmtId ?? 0;
-				const nfmt = cell.z || cell.XF?.numFmt || styles?.NumberFmt[numFmtId] || formatTable[numFmtId];
+				const nfmt = cell.z || cell.XF?.numFmt || workbookNumberFormat(numFmtId, styles?.NumberFmt);
 				if (opts.cellText !== false && typeof cell.v === "number") {
 					if (nfmt) {
 						try {
@@ -528,6 +541,7 @@ function parseSheetData(
 						} catch {}
 					}
 				}
+				opts.textBudget.charge("formatted worksheet character", cell.w?.length ?? 0);
 				// Date typing is independent from display-text generation.
 				if (opts.cellDates && cell.XF) {
 					const fmtKind = typeof nfmt === "string" ? getDateTimeFormatKind(nfmt) : "none";
@@ -555,12 +569,7 @@ function parseSheetData(
 		if (!master) {
 			continue;
 		}
-		const origin = decodeCell(master.origin);
-		const target = decodeCell(pending.ref);
-		pending.cell.f = shiftFormulaStr(master.formula, {
-			r: target.r - origin.r,
-			c: target.c - origin.c,
-		});
+		pending.cell.f = expandFormula(master, pending.ref);
 	}
 }
 
@@ -580,6 +589,12 @@ export function resolveSharedStrings(s: WorkSheet, sst: SST, opts: any): void {
 		const idx = (cell as any)._sstIdx;
 		delete (cell as any)._sstIdx;
 		if (sst[idx]) {
+			opts.textBudget?.charge(
+				"referenced worksheet string character",
+				(sst[idx].t?.length ?? 0) +
+					(sst[idx].r?.length ?? 0) +
+					(opts.cellHTML !== false ? (sst[idx].h?.length ?? 0) : 0),
+			);
 			cell.v = sst[idx].t;
 			if (opts.cellHTML !== false && sst[idx].h) {
 				cell.h = sst[idx].h;
@@ -589,34 +604,8 @@ export function resolveSharedStrings(s: WorkSheet, sst: SST, opts: any): void {
 			}
 		}
 	};
-	const dense = s["!data"] != null;
-	if (dense) {
-		const data = s["!data"]!;
-		for (const rowKey of Object.keys(data)) {
-			const R = Number(rowKey);
-			if (!Number.isSafeInteger(R) || R < 0) {
-				continue;
-			}
-			const row = data[R];
-			if (!row) {
-				continue;
-			}
-			for (const columnKey of Object.keys(row)) {
-				const C = Number(columnKey);
-				if (!Number.isSafeInteger(C) || C < 0) {
-					continue;
-				}
-				resolveCell(row[C]);
-			}
-		}
-	} else {
-		for (const ref of Object.keys(s)) {
-			// Skip special keys (e.g. !ref, !merges, !data)
-			if (ref.charAt(0) === "!") {
-				continue;
-			}
-			resolveCell(s[ref] as CellObject);
-		}
+	for (const { cell } of worksheetCells(s)) {
+		resolveCell(cell);
 	}
 }
 
@@ -662,17 +651,24 @@ export function parseWorksheetXml(
 	}
 
 	const s: WorkSheet = opts.dense ? { "!data": [] } : {};
-	const budget = new WorksheetCellBudget(opts.maxWorksheetCells, DEFAULT_MAX_IMPORT_CELLS);
+	const budget: WorksheetCellBudget =
+		opts.sheetCellBudget ?? new WorksheetCellBudget(opts.maxWorksheetCells, DEFAULT_MAX_IMPORT_CELLS);
+	opts = {
+		...opts,
+		textBudget:
+			opts.textBudget ??
+			new WorksheetCellBudget(opts.maxWorkbookTextChars, DEFAULT_MAX_TEXT_CHARS, "maxWorkbookTextChars"),
+	};
 	// Start with an inverted range that will be narrowed as cells are found
 	const refguess: Range = { s: { r: 2000000, c: 2000000 }, e: { r: 0, c: 0 } };
 
 	// Split the XML at the <sheetData> section for efficient parsing
 	let data1 = "";
 	let data2 = "";
-	const sdMatch = data.match(/<(?:\w+:)?sheetData[^>]*>([\s\S]*?)<\/(?:\w+:)?sheetData>/);
+	const sdMatch = firstElement(data, "sheetData");
 	if (sdMatch) {
-		data1 = data.slice(0, sdMatch.index); // Content before sheetData
-		data2 = data.slice(sdMatch.index! + sdMatch[0].length); // Content after sheetData
+		data1 = data.slice(0, sdMatch.start); // Content before sheetData
+		data2 = data.slice(sdMatch.end); // Content after sheetData
 	} else {
 		data1 = data2 = data;
 	}
@@ -701,13 +697,23 @@ export function parseWorksheetXml(
 
 	// SheetData (cells)
 	if (sdMatch) {
-		parseSheetData(sdMatch[1], s, opts, refguess, _themes, styles, wb, budget, maxWorksheetRows);
+		parseSheetData(
+			data.slice(sdMatch.contentStart, sdMatch.contentEnd),
+			s,
+			opts,
+			refguess,
+			_themes,
+			styles,
+			wb,
+			budget,
+			maxWorksheetRows,
+		);
 	}
 
 	// AutoFilter
-	const afilter = data2.match(afregex);
+	const afilter = firstElement(data2, "autoFilter");
 	if (afilter) {
-		s["!autofilter"] = parseWorksheetXml_autofilter(afilter[0], opts);
+		s["!autofilter"] = parseWorksheetXml_autofilter(data2.slice(afilter.start, afilter.contentStart), opts);
 	}
 
 	// Merged cells
@@ -785,7 +791,8 @@ function writeWorksheetXml_merges(merges: Range[]): string {
 	}
 	const lines = ['<mergeCells count="' + merges.length + '">'];
 	for (let i = 0; i < merges.length; ++i) {
-		lines.push('<mergeCell ref="' + encodeRange(merges[i]) + '"/>');
+		rangeCellCount(merges[i], "worksheet merge");
+		lines.push(writeXmlElement("mergeCell", null, { ref: encodeRange(merges[i]) }));
 	}
 	lines.push("</mergeCells>");
 	return lines.join("");
@@ -837,20 +844,6 @@ function writeWorksheetXml_sheetViews(ws: WorkSheet, idx: number): string {
 	return '<sheetViews><sheetView workbookViewId="0"' + attrs + ">" + pane + selection + "</sheetView></sheetViews>";
 }
 
-/** Return reusable rich-text XML only when it still represents the cell's current value. */
-function getCellRichText(cell: CellObject): string | undefined {
-	const text = String(cell.v);
-	if (typeof cell.r !== "string" || cell.r.length === 0) {
-		return undefined;
-	}
-	try {
-		if (parseStringItem(cell.r, { cellHTML: false }).t === text) {
-			return normalizeRichTextXml(cell.r);
-		}
-	} catch {}
-	return undefined;
-}
-
 /** Add a string cell to the workbook-wide shared string table and return its index. */
 function addSharedString(
 	cell: CellObject,
@@ -890,23 +883,56 @@ function addSharedString(
  * @returns Complete worksheet XML string
  */
 export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels: Relationships, _wb: any): string {
-	const budget = new WorksheetCellBudget(opts.maxWorksheetCells, DEFAULT_MAX_EXPORT_CELLS);
-	const lines: string[] = [XML_HEADER];
-	lines.push(
+	const budget = new WorksheetCellBudget(
+		opts.maxWorksheetCells,
+		DEFAULT_MAX_EXPORT_CELLS,
+		"maxWorksheetCells",
+		opts.workbookCellBudget,
+	);
+	const outputBudget: WorksheetCellBudget =
+		opts.outputBudget ?? new WorksheetCellBudget(opts.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
+	const stringWorkBudget: WorksheetCellBudget = opts.stringWorkBudget ?? outputBudget;
+	const lines: string[] = [];
+	const append = (line: string): void => {
+		outputBudget.charge("XLSX output character", line.length);
+		lines.push(line);
+	};
+	append(XML_HEADER);
+	append(
 		writeXmlElement("worksheet", null, {
 			xmlns: XMLNS_main[0],
 			"xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
 		}),
 	);
 
-	const ref = ws["!ref"] || "A1";
-	const range = ws["!ref"] ? clampLargeExportRange(ws, safeDecodeRange(ref), budget) : null;
-	const effectiveRef = range ? encodeRange(range) : "A1";
-	lines.push('<dimension ref="' + effectiveRef + '"/>');
+	const rows = new Map<number, { col: number; cell: CellObject }[]>();
+	let maxRow = -1;
+	let maxCol = -1;
+	const declared = ws["!ref"] ? safeDecodeRange(ws["!ref"]) : undefined;
+	if (declared) {
+		rangeCellCount(declared, "worksheet export range");
+	}
+	for (const { r, c, cell } of worksheetCells(ws)) {
+		budget.charge("worksheet export cell", 1);
+		if (!declared || r < declared.s.r || r > declared.e.r || c < declared.s.c || c > declared.e.c) {
+			continue;
+		}
+		if (cell.t === "z" && getCellStyleIndex(opts, cell) == null) {
+			continue;
+		}
+		let cells = rows.get(r);
+		if (!cells) {
+			rows.set(r, (cells = []));
+		}
+		cells.push({ col: c, cell });
+		maxRow = Math.max(maxRow, r);
+		maxCol = Math.max(maxCol, c);
+	}
+	const effectiveRef = maxRow < 0 || !declared ? "A1" : encodeRange({ s: declared.s, e: { r: maxRow, c: maxCol } });
+	append(writeXmlElement("dimension", null, { ref: effectiveRef }));
+	append(writeWorksheetXml_sheetViews(ws, _idx));
 
-	lines.push(writeWorksheetXml_sheetViews(ws, _idx));
-
-	lines.push('<sheetFormatPr defaultRowHeight="15"/>');
+	append('<sheetFormatPr defaultRowHeight="15"/>');
 
 	// Column definitions
 	if (ws["!cols"]) {
@@ -921,7 +947,7 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 			);
 		}
 		budget.charge("worksheet column metadata", columnIndexes.length);
-		lines.push("<cols>");
+		append("<cols>");
 		for (const i of columnIndexes) {
 			const col = ws["!cols"][i];
 			const attrs: Record<string, string> = {
@@ -937,18 +963,13 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 				attrs.hidden = "1";
 			}
 			attrs.customWidth = "1";
-			lines.push(writeXmlElement("col", null, attrs));
+			append(writeXmlElement("col", null, attrs));
 		}
-		lines.push("</cols>");
+		append("</cols>");
 	}
 
-	lines.push("<sheetData>");
+	append("<sheetData>");
 
-	const dense = ws["!data"] != null;
-	const firstRow = range?.s.r ?? 1;
-	const lastRow = range?.e.r ?? 0;
-	const firstColumn = range?.s.c ?? 0;
-	const lastColumn = range?.e.c ?? -1;
 	const appendRow = (rowIdx: number, rowCells: string[]): void => {
 		const rowInfo = ws["!rows"]?.[rowIdx];
 		const hasFiniteHeight = rowInfo != null && Number.isFinite(rowInfo.hpt);
@@ -966,9 +987,9 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 			}
 		}
 		rowTag += ">";
-		lines.push(rowTag);
+		append(rowTag);
 		lines.push(rowCells.join(""));
-		lines.push("</row>");
+		append("</row>");
 	};
 	const rowMetadataIndexes = Object.keys(ws["!rows"] ?? {})
 		.map(Number)
@@ -978,34 +999,33 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 		throw new XlsxError("INVALID_ARGUMENT", `Worksheet row metadata exceeds XLSX row limit ${XLSX_MAX_ROWS}`);
 	}
 	budget.charge("worksheet row metadata", rowMetadataIndexes.length);
-	const extraRows = rowMetadataIndexes.filter((rowIdx) => range == null || rowIdx < range.s.r || rowIdx > range.e.r);
-	for (const rowIdx of extraRows) {
-		if (range == null || rowIdx < range.s.r) {
-			appendRow(rowIdx, []);
-		}
-	}
-
-	for (let rowIdx = firstRow; rowIdx <= lastRow; ++rowIdx) {
+	const rowIndexes = new Set([...rows.keys(), ...rowMetadataIndexes]);
+	for (const rowIdx of [...rowIndexes].sort((a, b) => a - b)) {
 		const row_cells: string[] = [];
-		for (let colIdx = firstColumn; colIdx <= lastColumn; ++colIdx) {
-			let cell: CellObject | undefined;
-			if (dense) {
-				cell = ws["!data"]?.[rowIdx]?.[colIdx];
-			} else {
-				const addr = encodeCell({ r: rowIdx, c: colIdx });
-				cell = ws[addr] as CellObject | undefined;
-			}
-			const styleIndex = cell ? getCellStyleIndex(opts, cell) : undefined;
-			// Skip empty and unstyled "z" (stub) cells
-			if (!cell || (cell.t === "z" && styleIndex == null)) {
-				continue;
-			}
-
+		const cells = rows.get(rowIdx) ?? [];
+		cells.sort((a, b) => a.col - b.col);
+		for (const { col: colIdx, cell } of cells) {
+			const styleIndex = getCellStyleIndex(opts, cell);
 			const addr = encodeCell({ r: rowIdx, c: colIdx });
 			let cellValueStr = "";
 			let cellTypeAttr = "";
 			let cellValueTag = "v";
-			const richText = cell.t === "s" ? getCellRichText(cell) : undefined;
+			const text = cell.t === "s" ? String(cell.v) : "";
+			if (cell.t === "s") {
+				const size = text.length + (typeof cell.r === "string" ? cell.r.length : 0);
+				if (!opts.bookSST || cell.f) {
+					outputBudget.check(
+						"XLSX string character",
+						Math.max(text.length, typeof cell.r === "string" ? cell.r.length : 0),
+					);
+				}
+				if (opts.stringWorkBudget) {
+					stringWorkBudget.charge("XLSX string character", size);
+				} else {
+					stringWorkBudget.check("XLSX string character", size);
+				}
+			}
+			const richText = cell.t === "s" && !cell.f ? safeRichTextXml(cell.r, text) : undefined;
 
 			switch (cell.t) {
 				case "b":
@@ -1013,8 +1033,17 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 					cellTypeAttr = "b";
 					break;
 				case "n":
-					if (cell.v != null) {
+					if (cell.v == null) {
+						break;
+					}
+					if (typeof cell.v !== "number") {
+						throw new XlsxError("INVALID_ARGUMENT", "Invalid numeric worksheet cell " + addr);
+					}
+					if (Number.isFinite(cell.v)) {
 						cellValueStr = String(cell.v);
+					} else {
+						cellTypeAttr = "e";
+						cellValueStr = Number.isNaN(cell.v) ? "#NUM!" : "#DIV/0!";
 					}
 					break;
 				case "e":
@@ -1022,12 +1051,15 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 					cellTypeAttr = "e";
 					break;
 				case "d":
+					if (!(cell.v instanceof Date) || !Number.isFinite(cell.v.getTime())) {
+						throw new XlsxError("INVALID_ARGUMENT", "Invalid date worksheet cell " + addr);
+					}
 					if (opts.cellDates) {
-						cellValueStr = (cell.v as Date).toISOString();
+						cellValueStr = cell.v.toISOString();
 						cellTypeAttr = "d";
 					} else {
 						// Convert date to serial number for non-cellDates mode
-						cellValueStr = String(dateToSerialNumber(cell.v as Date, _wb?.Workbook?.WBProps?.date1904));
+						cellValueStr = String(dateToSerialNumber(cell.v, _wb?.Workbook?.WBProps?.date1904));
 					}
 					break;
 				case "s":
@@ -1039,7 +1071,7 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 						cellTypeAttr = "inlineStr";
 						cellValueTag = "is";
 					} else {
-						cellValueStr = escapeXml(String(cell.v));
+						cellValueStr = escapeXml(text);
 						cellTypeAttr = "str"; // Formula result or plain inline value
 					}
 					break;
@@ -1057,51 +1089,47 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 			}
 			if (!cell.f && cellValueStr === "") {
 				cellXml += "/>";
+				outputBudget.charge("XLSX output character", cellXml.length);
 				row_cells.push(cellXml);
 				continue;
 			}
 			cellXml += ">";
 			if (cell.f) {
-				cellXml += "<f";
-				if (cell.F) {
-					// Array formula with reference range
-					cellXml += ' ref="' + cell.F + '" t="array"';
+				const formula = cell.f;
+				const ref = cell.F;
+				if (typeof formula !== "string" || (ref != null && typeof ref !== "string")) {
+					throw new XlsxError("INVALID_ARGUMENT", "Invalid worksheet formula at " + addr);
 				}
-				cellXml += ">" + escapeXml(cell.f) + "</f>";
+				outputBudget.check("worksheet formula character", formula.length + (ref?.length ?? 0));
+				cellXml += writeXmlElement("f", escapeXml(formula), ref ? { ref, t: "array" } : null);
 			}
 			if (cellValueStr !== "") {
 				cellXml += "<" + cellValueTag + ">" + cellValueStr + "</" + cellValueTag + ">";
 			}
 			cellXml += "</c>";
+			outputBudget.charge("XLSX output character", cellXml.length);
 			row_cells.push(cellXml);
 		}
 		appendRow(rowIdx, row_cells);
 	}
 
-	// A worksheet's data range does not necessarily include rows with only layout metadata.
-	// Iterate the existing sparse metadata keys so a distant row cannot cause a huge scan.
-	for (const rowIdx of extraRows) {
-		if (range && rowIdx > range.e.r) {
-			appendRow(rowIdx, []);
-		}
-	}
-
-	lines.push("</sheetData>");
+	append("</sheetData>");
 
 	// Merged cells
 	if (ws["!merges"] && ws["!merges"].length > 0) {
-		lines.push(writeWorksheetXml_merges(ws["!merges"]));
+		budget.charge("worksheet merge metadata", ws["!merges"].length);
+		append(writeWorksheetXml_merges(ws["!merges"]));
 	}
 
 	// AutoFilter
 	if (ws["!autofilter"]) {
-		lines.push('<autoFilter ref="' + ws["!autofilter"].ref + '"/>');
+		append(writeXmlElement("autoFilter", null, { ref: ws["!autofilter"].ref }));
 	}
 
 	// Page margins
 	if (ws["!margins"]) {
 		const margins = ws["!margins"];
-		lines.push(
+		append(
 			writeXmlElement("pageMargins", null, {
 				left: String(margins.left ?? 0.7),
 				right: String(margins.right ?? 0.7),
@@ -1115,10 +1143,10 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 
 	const legacyDrawing = Object.values(_rels?.["!id"] || {}).find((relationship) => relationship.Type === RELTYPE.VML);
 	if (legacyDrawing) {
-		lines.push(writeXmlElement("legacyDrawing", null, { "r:id": legacyDrawing.Id }));
+		append(writeXmlElement("legacyDrawing", null, { "r:id": legacyDrawing.Id }));
 	}
 
-	lines.push("</worksheet>");
+	append("</worksheet>");
 	// Convert self-closing <worksheet .../> to opening tag <worksheet ...>
 	lines[1] = lines[1].replace("/>", ">");
 	return lines.join("");

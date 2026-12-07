@@ -49,6 +49,7 @@ export type {
 	HTML2SheetOpts,
 	Sheet2FormulaeOpts,
 	WorksheetCellBudgetOptions,
+	OutputLimitOptions,
 	AOA2SheetOpts,
 	JSON2SheetOpts,
 	NumberFormat,

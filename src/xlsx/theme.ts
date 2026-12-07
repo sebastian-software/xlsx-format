@@ -1,3 +1,5 @@
+import { elementText } from "../xml/scan.js";
+
 /**
  * Parse a theme XML file, extracting the color scheme.
  *
@@ -13,12 +15,12 @@ export function parse_theme_xml(data: string): ThemeData {
 
 	// Extract color values from the <a:clrScheme> section
 	const colors: string[] = [];
-	const clrMatch = data.match(/<a:clrScheme[^>]*>([\s\S]*?)<\/a:clrScheme>/);
+	const clrMatch = elementText(data, "clrScheme");
 	if (clrMatch) {
 		// Match both sysClr (val/lastClr) and srgbClr (val) elements, extracting the 6-digit hex color
-		const valRegex = /<a:(?:sysClr|srgbClr)[^>]*(?:val|lastClr)="([0-9A-Fa-f]{6})"/g;
+		const valRegex = /<a:(?:sysClr|srgbClr)[^<>]*(?:val|lastClr)="([0-9A-Fa-f]{6})"/g;
 		let m: RegExpExecArray | null;
-		while ((m = valRegex.exec(clrMatch[1]))) {
+		while ((m = valRegex.exec(clrMatch))) {
 			colors.push(m[1]);
 		}
 	}

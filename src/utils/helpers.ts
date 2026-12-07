@@ -1,28 +1,13 @@
-/**
- * Find all occurrences of an XML tag in a string, ignoring namespace prefixes.
- *
- * Builds a regex that matches `<tag>...</tag>` or `<ns:tag>...</ns:tag>`
- * and returns all matches. Handles attributes and nested content via [\s\S]*?.
- *
- * @param xmlString - The XML string to search
- * @param tag - The local tag name (without namespace prefix)
- * @returns Array of matched tag strings, or null if no matches
- */
-export function matchXmlTagGlobal(xmlString: string, tag: string): string[] | null {
-	const re = new RegExp("<(?:\\w+:)?" + tag + "[\\s>][\\s\\S]*?<\\/(?:\\w+:)?" + tag + ">", "g");
-	return xmlString.match(re);
+import { firstElement, scanElements } from "../xml/scan.js";
+
+/** Find all complete elements by local name, ignoring namespace prefixes. */
+export function matchXmlTagGlobal(xml: string, names: string | readonly string[]): string[] | null {
+	const matches = Array.from(scanElements(xml, names), ({ start, end }) => xml.slice(start, end));
+	return matches.length ? matches : null;
 }
 
-/**
- * Find the first occurrence of an XML tag in a string, ignoring namespace prefixes.
- *
- * Convenience wrapper around {@link matchXmlTagGlobal} that returns only the first match.
- *
- * @param xmlString - The XML string to search
- * @param tag - The local tag name (without namespace prefix)
- * @returns The first matched tag string, or null if not found
- */
-export function matchXmlTagFirst(xmlString: string, tag: string): string | null {
-	const m = matchXmlTagGlobal(xmlString, tag);
-	return m ? m[0] : null;
+/** Find the first complete element by local name, ignoring namespace prefixes. */
+export function matchXmlTagFirst(xml: string, name: string): string | null {
+	const match = firstElement(xml, name);
+	return match ? xml.slice(match.start, match.end) : null;
 }

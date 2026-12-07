@@ -1,5 +1,6 @@
+import { scanTags } from "../xml/scan.js";
 import { XlsxError } from "../errors.js";
-import { parseXmlTag, XML_HEADER, XML_TAG_REGEX } from "../xml/parser.js";
+import { parseXmlTag, XML_HEADER } from "../xml/parser.js";
 import { unescapeXml } from "../xml/escape.js";
 import { writeXmlElement } from "../xml/writer.js";
 import { XMLNS, RELS } from "../xml/namespaces.js";
@@ -72,7 +73,7 @@ export function parseRelationships(
 	currentFilePath: string,
 	opts?: XmlLimitOptions,
 ): Relationships {
-	const rels = { "!id": {} } as any as Relationships;
+	const rels: Relationships = { "!id": {} };
 	if (!data) {
 		return rels;
 	}
@@ -81,10 +82,16 @@ export function parseRelationships(
 		currentFilePath = "/" + currentFilePath;
 	}
 
-	const matches = data.match(XML_TAG_REGEX) || [];
-	for (const x of matches) {
+	for (const tag of scanTags(data)) {
+		if (tag.closing) {
+			continue;
+		}
+		const x = data.slice(tag.start, tag.end);
 		const y = parseXmlTag(x, undefined, undefined, opts);
-		if (y[0] === "<Relationship") {
+		if (tag.name === "Relationship") {
+			if (y.Target == null || y.Id == null) {
+				throw new XlsxError("MALFORMED", "Worksheet relationship is missing its Target or Id");
+			}
 			const rel: RelEntry = {
 				Type: y.Type,
 				Target: unescapeXml(y.Target),
@@ -95,8 +102,20 @@ export function parseRelationships(
 			}
 			// External targets (e.g., hyperlinks) are stored as-is; internal targets are resolved
 			const canonictarget = y.TargetMode === "External" ? y.Target : resolve_path(y.Target, currentFilePath);
-			(rels as any)[canonictarget] = rel;
-			rels["!id"][y.Id] = rel;
+			if (canonictarget !== "!id" && canonictarget !== "!idx") {
+				Object.defineProperty(rels, canonictarget, {
+					value: rel,
+					writable: true,
+					enumerable: true,
+					configurable: true,
+				});
+			}
+			Object.defineProperty(rels["!id"], y.Id, {
+				value: rel,
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
 		}
 	}
 	return rels;

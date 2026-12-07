@@ -1,4 +1,5 @@
-import { parseXmlTag, XML_TAG_REGEX } from "../xml/parser.js";
+import { scanTags } from "../xml/scan.js";
+import { parseXmlTag } from "../xml/parser.js";
 
 /** A single entry in the calculation chain */
 export interface CalcChainEntry {
@@ -30,25 +31,17 @@ export function parseCalcChainXml(data: string): CalcChainEntry[] {
 	}
 	// Sticky sheet index: persists across entries when not explicitly set
 	let i: any = 1;
-	(data.match(XML_TAG_REGEX) || []).forEach((x) => {
-		const y: any = parseXmlTag(x);
-		switch (y[0]) {
-			case "<?xml":
-				break;
-			case "<calcChain":
-			case "<calcChain>":
-			case "</calcChain>":
-				break;
-			case "<c":
-				delete y[0];
-				if (y.i) {
-					i = y.i; // Update sticky sheet index
-				} else {
-					y.i = i; // Inherit from previous entry
-				}
-				d.push(y);
-				break;
+	for (const tag of scanTags(data)) {
+		if (tag.name !== "c" || tag.closing) {
+			continue;
 		}
-	});
+		const entry: any = parseXmlTag(data.slice(tag.start, tag.end), true);
+		if (entry.i) {
+			i = entry.i;
+		} else {
+			entry.i = i;
+		}
+		d.push(entry);
+	}
 	return d;
 }

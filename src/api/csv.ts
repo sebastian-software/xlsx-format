@@ -6,6 +6,7 @@ import { formatCellForOutput, getCellDateTimeFormatKind } from "./format.js";
 import { arrayToSheet } from "./aoa.js";
 import {
 	DEFAULT_MAX_EXPORT_CELLS,
+	DEFAULT_MAX_TEXT_CHARS,
 	DEFAULT_MAX_IMPORT_CELLS,
 	WorksheetCellBudget,
 	worksheetOptionLimit,
@@ -20,17 +21,31 @@ function containsSeparatorCharacter(text: string, separator: string): boolean {
 	return separator.length > 0 && text.includes(separator.charAt(0));
 }
 
-function quoteCsvField(text: string, fieldSeparator: string, recordSeparator: string, forceQuotes?: boolean): string {
+function quoteCsvField(
+	text: string,
+	fieldSeparator: string,
+	recordSeparator: string,
+	outputBudget: WorksheetCellBudget,
+	forceQuotes?: boolean,
+): string {
+	outputBudget.check("CSV field character", text.length);
+	const firstQuote = text.indexOf('"');
 	if (
 		forceQuotes ||
-		text.includes('"') ||
+		firstQuote !== -1 ||
 		text.includes("\r") ||
 		text.includes("\n") ||
 		containsSeparatorCharacter(text, fieldSeparator) ||
 		containsSeparatorCharacter(text, recordSeparator)
 	) {
+		let length = text.length + 2;
+		for (let index = firstQuote; index !== -1; index = text.indexOf('"', index + 1)) {
+			++length;
+		}
+		outputBudget.charge("CSV output character", length);
 		return '"' + text.replace(qreg, '""') + '"';
 	}
+	outputBudget.charge("CSV output character", text.length);
 	return text;
 }
 
@@ -69,6 +84,7 @@ function buildCsvRow(
 	recordSeparator: string,
 	rowCount: number,
 	options: any,
+	outputBudget: WorksheetCellBudget,
 ): string | null {
 	let isempty = true;
 	const row: string[] = [];
@@ -92,18 +108,21 @@ function buildCsvRow(
 				(options.rawNumbers && val.t === "n" && !useDateOutput
 					? val.v
 					: formatCellForOutput(val, null, options));
+			outputBudget.check("CSV field character", txt.length);
 			txt = escapeFormulaText(txt, options);
-			txt = quoteCsvField(txt, fieldSeparator, recordSeparator, options.forceQuotes);
+			txt = quoteCsvField(txt, fieldSeparator, recordSeparator, outputBudget, options.forceQuotes);
 			// Quote bare "ID" in the first cell to avoid misdetection as a SYLK file
 			if (txt === "ID" && rowCount === 0 && row.length === 0) {
+				outputBudget.charge("CSV output character", 2);
 				txt = '"ID"';
 			}
 		} else if (val.f != null && !val.F) {
 			// Cell has a formula but no cached value and is not part of an array formula
 			isempty = false;
 			txt = "=" + val.f;
+			outputBudget.check("CSV field character", txt.length);
 			txt = escapeFormulaText(txt, options);
-			txt = quoteCsvField(txt, fieldSeparator, recordSeparator, options.forceQuotes);
+			txt = quoteCsvField(txt, fieldSeparator, recordSeparator, outputBudget, options.forceQuotes);
 		} else {
 			txt = "";
 		}
@@ -118,6 +137,7 @@ function buildCsvRow(
 	if (options.blankrows === false && isempty) {
 		return null;
 	}
+	outputBudget.charge("CSV output character", Math.max(0, row.length - 1) * fieldSeparator.length);
 	return row.join(fieldSeparator);
 }
 
@@ -156,17 +176,31 @@ export function sheetToCsv(sheet: WorkSheet, opts?: Sheet2CSVOpts): string {
 		}
 	}
 
+	const outputBudget = new WorksheetCellBudget(options.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
 	let rowCount = 0;
 	for (let rowIdx = range.s.r; rowIdx <= range.e.r; ++rowIdx) {
 		if ((rowinfo[rowIdx] || {}).hidden) {
 			continue;
 		}
-		const row = buildCsvRow(sheet, range, rowIdx, cols, fieldSeparator, recordSeparator, rowCount, options);
+		const row = buildCsvRow(
+			sheet,
+			range,
+			rowIdx,
+			cols,
+			fieldSeparator,
+			recordSeparator,
+			rowCount,
+			options,
+			outputBudget,
+		);
 		if (row == null) {
 			continue;
 		}
 		// Prepend the record separator for all rows after the first
 		if (row || options.blankrows !== false) {
+			if (rowCount) {
+				outputBudget.charge("CSV output character", recordSeparator.length);
+			}
 			out.push((rowCount++ ? recordSeparator : "") + row);
 		}
 	}
@@ -184,10 +218,7 @@ export function sheetToCsv(sheet: WorkSheet, opts?: Sheet2CSVOpts): string {
  * @returns The TSV string representation of the worksheet
  */
 export function sheetToTxt(sheet: WorkSheet, opts?: Sheet2CSVOpts): string {
-	const options: any = opts || {};
-	options.FS = "\t";
-	options.RS = "\n";
-	return sheetToCsv(sheet, options);
+	return sheetToCsv(sheet, { ...opts, FS: "\t", RS: "\n" });
 }
 
 /**

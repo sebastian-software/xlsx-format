@@ -10,7 +10,6 @@ import { XlsxError } from "./errors.js";
 import { zipRead } from "./zip/index.js";
 import { parseZip } from "./xlsx/parse-zip.js";
 import { base64decode } from "./utils/base64.js";
-import { resetFormatTable } from "./ssf/table.js";
 import { csvToSheet } from "./api/csv.js";
 import { htmlToSheet } from "./api/html.js";
 
@@ -146,7 +145,6 @@ export async function read(data: any, opts?: ReadOptions): Promise<ReadResult> {
 		throw new XlsxError("UNSUPPORTED", "Password-protected workbooks are not supported");
 	}
 	rejectUnsupportedReadOptions(options);
-	resetFormatTable();
 	if (!options.type) {
 		options.type = detect_type(data);
 	}

@@ -43,32 +43,39 @@ function isValidXmlCodePoint(codePoint: number): boolean {
 	);
 }
 
-/**
- * Recursively unescape XML entities, handling CDATA sections.
- * @param text - raw XML text potentially containing entities and CDATA blocks
- * @returns the fully unescaped string
- */
+function decodeXmlText(text: string): string {
+	return text
+		.replace(encregex, (entity, hex, decimal) => {
+			if (encodings[entity]) {
+				return encodings[entity];
+			}
+			const codePoint = Number.parseInt(hex || decimal, hex ? 16 : 10);
+			return isValidXmlCodePoint(codePoint) ? String.fromCodePoint(codePoint) : entity;
+		})
+		.replace(coderegex, (_match, code) => String.fromCharCode(parseInt(code, 16)));
+}
+
 function rawUnescapeXml(text: string): string {
-	const str = text;
-	const i = str.indexOf("<![CDATA[");
-	if (i === -1) {
-		// No CDATA: replace named/numeric entities then OOXML _xHHHH_ escapes
-		return str
-			.replace(encregex, ($$, $1, $2) => {
-				// Try named entity first, then parse as hex (&#xHH;) or decimal (&#DD;)
-				if (encodings[$$]) {
-					return encodings[$$];
-				}
-				const codePoint = Number.parseInt($1 || $2, $1 ? 16 : 10);
-				return isValidXmlCodePoint(codePoint) ? String.fromCodePoint(codePoint) : $$;
-			})
-			.replace(coderegex, (_m, c) => {
-				return String.fromCharCode(parseInt(c, 16));
-			});
+	const chunks: string[] = [];
+	let offset = 0;
+	for (;;) {
+		const start = text.indexOf("<![CDATA[", offset);
+		if (start === -1) {
+			break;
+		}
+		const end = text.indexOf("]]>", start + 9);
+		if (end === -1) {
+			break;
+		}
+		chunks.push(decodeXmlText(text.slice(offset, start)), text.slice(start + 9, end));
+		offset = end + 3;
 	}
-	// Split around CDATA: unescape text before and after, keep CDATA content verbatim
-	const cdataEndIdx = str.indexOf("]]>");
-	return rawUnescapeXml(str.slice(0, i)) + str.slice(i + 9, cdataEndIdx) + rawUnescapeXml(str.slice(cdataEndIdx + 3));
+	const tail = decodeXmlText(text.slice(offset));
+	if (!chunks.length) {
+		return tail;
+	}
+	chunks.push(tail);
+	return chunks.join("");
 }
 
 /**

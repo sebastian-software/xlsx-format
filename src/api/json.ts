@@ -3,7 +3,14 @@ import { XlsxError } from "../errors.js";
 import { decodeCell, encodeCol, encodeRow, encodeRange, safeDecodeRange, getCell } from "../utils/cell.js";
 import { dateToSerialNumber, serialNumberToDate, utcToLocal, localToUtc } from "../utils/date.js";
 import { clampLargeExportRange } from "../utils/export-range.js";
-import { DEFAULT_MAX_EXPORT_CELLS, WorksheetCellBudget, XLSX_MAX_ROWS } from "../utils/worksheet-budget.js";
+import {
+	DEFAULT_MAX_EXPORT_CELLS,
+	DEFAULT_MAX_IMPORT_CELLS,
+	DEFAULT_MAX_TEXT_CHARS,
+	WorksheetCellBudget,
+	XLSX_MAX_COLUMNS,
+	XLSX_MAX_ROWS,
+} from "../utils/worksheet-budget.js";
 import { isDateFormat } from "../ssf/format.js";
 import { formatTable } from "../ssf/table.js";
 import { formatCell, formatCellForOutput, getCellDateTimeFormatKind } from "./format.js";
@@ -212,6 +219,7 @@ export function sheetToJson<T = any>(sheet: WorkSheet, opts?: Sheet2JSONOpts): T
 	const out: any[] = [];
 	let outputIndex = 0;
 	let rowIdx = decodedRange.s.r;
+	const headerBudget = new WorksheetCellBudget(options.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
 	const header_cnt: Record<string, number> = Object.create(null);
 	const colinfo: any[] = (options.skipHidden && sheet["!cols"]) || [];
 	const rowinfo: any[] = (options.skipHidden && sheet["!rows"]) || [];
@@ -232,17 +240,21 @@ export function sheetToJson<T = any>(sheet: WorkSheet, opts?: Sheet2JSONOpts): T
 				break;
 			case 3: // Caller-supplied headers
 				headers[colIdx] = (options.header as string[])[colIdx - decodedRange.s.c];
+				headerBudget.charge("JSON header character", headers[colIdx]?.length ?? 0);
 				break;
 			default: {
 				// Derive key from the header row cell value; use "__EMPTY" for blank headers
 				const _val = val == null ? { w: "__EMPTY", t: "s" } : val;
 				headerLabel = cellValue = formatCell(_val as CellObject, null, options);
+				headerBudget.check("JSON header character", cellValue.length);
 				// Deduplicate by appending "_1", "_2", ... for repeated header labels
 				let counter = header_cnt[cellValue] || 0;
 				if (!counter) {
+					headerBudget.charge("JSON header character", cellValue.length);
 					header_cnt[cellValue] = 1;
 				} else {
 					do {
+						headerBudget.charge("JSON header character", cellValue.length + 1 + String(counter).length);
 						headerLabel = cellValue + "_" + counter++;
 					} while (header_cnt[headerLabel]);
 					header_cnt[cellValue] = counter;
@@ -318,19 +330,62 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 		}
 	}
 
-	// Collect headers from options or discover them from object keys
+	// Validate the full input before adding cells or changing a caller-provided header.
+	if (
+		!Number.isSafeInteger(originRow) ||
+		originRow < 0 ||
+		originRow >= XLSX_MAX_ROWS ||
+		!Number.isSafeInteger(originCol) ||
+		originCol < 0 ||
+		originCol >= XLSX_MAX_COLUMNS ||
+		originRow + jsonData.length + offset > XLSX_MAX_ROWS
+	) {
+		throw new XlsxError("INVALID_ARGUMENT", "JSON input exceeds XLSX worksheet bounds");
+	}
 	const headers: string[] = options.header || [];
-	let colIdx = 0;
+	const nextHeaders = headers.slice();
+	const indexes = new Map<string, number>();
+	const maxColumns = XLSX_MAX_COLUMNS - originCol;
+	if (nextHeaders.length > maxColumns) {
+		throw new XlsxError("LIMIT_EXCEEDED", "JSON input exceeds XLSX column limit");
+	}
+	for (const [index, key] of nextHeaders.entries()) {
+		if (!indexes.has(key)) {
+			indexes.set(key, index);
+		}
+	}
+	const budget = new WorksheetCellBudget(options.maxWorksheetCells, DEFAULT_MAX_IMPORT_CELLS);
+	// Empty objects still consume a row in dense mode.
+	budget.charge("worksheet JSON row", jsonData.length);
+	const rowKeys = jsonData.map((row) => {
+		const keys = Object.keys(row);
+		budget.charge("worksheet cell", keys.length);
+		for (const key of keys) {
+			if (indexes.has(key)) {
+				continue;
+			}
+			if (nextHeaders.length >= maxColumns) {
+				throw new XlsxError("LIMIT_EXCEEDED", "JSON input exceeds XLSX column limit");
+			}
+			indexes.set(key, nextHeaders.length);
+			nextHeaders.push(key);
+		}
+		return keys;
+	});
+	if (offset) {
+		budget.charge("worksheet header cell", nextHeaders.length);
+	}
+	for (let i = headers.length; i < nextHeaders.length; i++) {
+		headers.push(nextHeaders[i]);
+	}
+
 	jsonData.forEach((rowObj, rowIdx) => {
 		if (dense && !worksheet["!data"][originRow + rowIdx + offset]) {
 			worksheet["!data"][originRow + rowIdx + offset] = [];
 		}
 		const denseRow = dense ? worksheet["!data"][originRow + rowIdx + offset] : null;
-		Object.keys(rowObj).forEach((key: string) => {
-			// Assign a column index for each key; new keys get appended to the headers array
-			if ((colIdx = headers.indexOf(key)) === -1) {
-				headers[(colIdx = headers.length)] = key;
-			}
+		rowKeys[rowIdx].forEach((key) => {
+			const colIdx = indexes.get(key)!;
 			let value = rowObj[key];
 			let cellType = "z";
 			let dateFormat = "";
@@ -401,7 +456,7 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 	}
 	// Write header row unless skipHeader was set (offset === 0)
 	if (offset) {
-		for (colIdx = 0; colIdx < headers.length; ++colIdx) {
+		for (let colIdx = 0; colIdx < headers.length; ++colIdx) {
 			if (dense) {
 				worksheet["!data"][originRow][colIdx + originCol] = { t: "s", v: headers[colIdx] };
 			} else {

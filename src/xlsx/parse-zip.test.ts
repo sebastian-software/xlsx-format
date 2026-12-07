@@ -200,7 +200,7 @@ describe("parse-zip: required parts and configured limits", () => {
 
 		const workbook = await read(data);
 		expect(workbook.Sheets.S.A1?.v).toBe("value");
-		await expect(read(data, { WTF: true })).rejects.toThrow(/undefined/);
+		await expect(read(data, { WTF: true })).rejects.toMatchObject({ code: "MALFORMED" });
 	});
 
 	it("does not suppress configured limits for optional worksheet relationships", async () => {

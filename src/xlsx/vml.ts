@@ -1,7 +1,8 @@
-import { parseXmlTag, XML_TAG_REGEX, stripNamespace } from "../xml/parser.js";
+import { XLSX_MAX_COLUMNS, XLSX_MAX_ROWS } from "../utils/worksheet-budget.js";
+import { elementText, scanElements } from "../xml/scan.js";
+import { parseXmlTag } from "../xml/parser.js";
 import { writeXmlTag, writeXmlElement } from "../xml/writer.js";
-import { decodeCell, encodeCell } from "../utils/cell.js";
-import { matchXmlTagGlobal } from "../utils/helpers.js";
+import { decodeWorksheetCell, decodeCell, encodeCell, getCell } from "../utils/cell.js";
 import type { WorkSheet } from "../types.js";
 
 /** VML XML namespace declarations for Microsoft Office drawing elements */
@@ -25,65 +26,33 @@ const XLMLNS: Record<string, string> = {
  */
 export function parseVml(data: string, sheet: WorkSheet, comments: any[]): void {
 	let cidx = 0;
-	(matchXmlTagGlobal(data, "(?:shape|rect)") || []).forEach((m) => {
-		let type = "";
-		let hidden = true;
-		let aidx = -1;
-		let R = -1,
-			C = -1;
-
-		m.replace(XML_TAG_REGEX, function (x: string, idx: number): string {
-			const y = parseXmlTag(x);
-			switch (stripNamespace(y[0])) {
-				case "<ClientData":
-					if (y.ObjectType) {
-						type = y.ObjectType;
-					}
-					break;
-				case "<Visible":
-				case "<Visible/>":
-					hidden = false;
-					break;
-				// <Row> and <Column> contain the 0-based cell coordinates as text content
-				case "<Row":
-				case "<Row>":
-					aidx = idx + x.length;
-					break;
-				case "</Row>":
-					R = +m.slice(aidx, idx).trim();
-					break;
-				case "<Column":
-				case "<Column>":
-					aidx = idx + x.length;
-					break;
-				case "</Column>":
-					C = +m.slice(aidx, idx).trim();
-					break;
+	for (const shape of scanElements(data, ["shape", "rect"])) {
+		const body = data.slice(shape.contentStart, shape.contentEnd);
+		for (const client of scanElements(body, "ClientData")) {
+			const attrs = parseXmlTag(body.slice(client.start, client.contentStart));
+			if (attrs.ObjectType !== "Note") {
+				continue;
 			}
-			return "";
-		});
+			const content = body.slice(client.contentStart, client.contentEnd);
+			const row = elementText(content, "Row")?.trim() ?? "";
+			const column = elementText(content, "Column")?.trim() ?? "";
+			const R = /^\d{1,7}$/.test(row) ? Number(row) : -1;
+			const C = /^\d{1,5}$/.test(column) ? Number(column) : -1;
+			const hidden = elementText(content, "Visible") === undefined;
 
-		switch (type) {
-			case "Note": {
-				// Use parsed row/column if available, otherwise fall back to comment list order
-				const ref = R >= 0 && C >= 0 ? encodeCell({ r: R, c: C }) : comments[cidx]?.ref;
-				const dense = (sheet as any)["!data"] != null;
-				let cell: any;
-				if (dense) {
-					const address = ref ? decodeCell(ref) : null;
-					const rows = (sheet as any)["!data"];
-					cell = address ? rows?.[address.r]?.[address.c] : undefined;
-				} else {
-					cell = (sheet as any)[ref];
-				}
-				if (cell && cell.c) {
-					cell.c.hidden = hidden;
-				}
-				++cidx;
-				break;
+			const ref =
+				R >= 0 && R < XLSX_MAX_ROWS && C >= 0 && C < XLSX_MAX_COLUMNS
+					? encodeCell({ r: R, c: C })
+					: comments[cidx]?.ref;
+			const address = decodeWorksheetCell(ref);
+			const cell = address && getCell(sheet, address.r, address.c);
+			if (cell?.c) {
+				cell.c.hidden = hidden;
 			}
+			++cidx;
+			break;
 		}
-	});
+	}
 }
 
 /** Format an object of attributes as XML attribute string (e.g. ' key="value"') */

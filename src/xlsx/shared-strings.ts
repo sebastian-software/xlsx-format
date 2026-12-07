@@ -1,5 +1,7 @@
+import type { WorksheetCellBudget } from "../utils/worksheet-budget.js";
+import { elementText, firstElement, scanElements, scanTags } from "../xml/scan.js";
 import { XlsxError } from "../errors.js";
-import { parseXmlTag, XML_TAG_REGEX, XML_HEADER } from "../xml/parser.js";
+import { parseXmlTag, XML_HEADER } from "../xml/parser.js";
 import { unescapeXml, escapeXml, escapeHtml } from "../xml/escape.js";
 import { writeXmlElement } from "../xml/writer.js";
 import { XMLNS_main } from "../xml/namespaces.js";
@@ -34,7 +36,7 @@ export interface SST extends Array<XLString> {
 /** Parse rich-text run properties (<rPr>) into a font descriptor object */
 function parseRunProperties(rpr: string, opts?: SstParseOptions): Record<string, any> {
 	const font: Record<string, any> = {};
-	const matches = rpr.match(XML_TAG_REGEX);
+	const matches = Array.from(scanTags(rpr), ({ start, end }) => rpr.slice(start, end));
 	let pass = false;
 	if (matches) {
 		for (let i = 0; i < matches.length; ++i) {
@@ -42,8 +44,14 @@ function parseRunProperties(rpr: string, opts?: SstParseOptions): Record<string,
 			switch ((parsedTag[0] as string).replace(/<\w*:/g, "<")) {
 				case "<condense":
 				case "<extend":
+				case "<charset":
 					break;
 				// Note: intentional fall-through from <shadow with no val to <shadow/>
+				case "<outline":
+				case "<outline>":
+				case "<outline/>":
+					font.outline = parsedTag.val !== "0";
+					break;
 				case "<shadow":
 					if (!parsedTag.val) {
 						break;
@@ -156,81 +164,38 @@ function parseRunProperties(rpr: string, opts?: SstParseOptions): Record<string,
 	return font;
 }
 
-/** Regex to match opening <r> tags (rich-text run boundaries) */
-const rregex = /<(?:\w+:)?r>/g;
-/** Regex to match closing </r> tags */
-const rend = /<\/(?:\w+:)?r>/;
-
-/**
- * Find the first occurrence of a namespace-agnostic XML tag and return its
- * full outer content and inner content as a tuple.
- */
-function str_match_xml_ns_local(str: string, tag: string): [string, string] | null {
-	const re = new RegExp("<(?:\\w+:)?" + tag + "\\b[^<>]*>", "g");
-	const reEnd = new RegExp("<\\/(?:\\w+:)?" + tag + ">", "g");
-	const openMatch = re.exec(str);
-	if (!openMatch) {
-		return null;
+/** Remove disjoint elements, preserving all other text. */
+function removeElements(xml: string, name: string): string {
+	const chunks: string[] = [];
+	let offset = 0;
+	for (const element of scanElements(xml, name)) {
+		chunks.push(xml.slice(offset, element.start));
+		offset = element.end;
 	}
-	const startIdx = openMatch.index;
-	const contentStart = re.lastIndex;
-	reEnd.lastIndex = re.lastIndex;
-	const closeMatch = reEnd.exec(str);
-	if (!closeMatch) {
-		return null;
-	}
-	const endIdx = closeMatch.index;
-	const contentEnd = reEnd.lastIndex;
-	// [0] = full outer XML (open tag through close tag), [1] = inner content only
-	return [str.slice(startIdx, contentEnd), str.slice(contentStart, endIdx)];
-}
-
-/**
- * Remove all occurrences of a namespace-agnostic XML element (including content)
- * from the string. Used to strip <rPh> (phonetic run) elements.
- */
-function str_remove_xml_ns_g_local(str: string, tag: string): string {
-	const re = new RegExp("<(?:\\w+:)?" + tag + "\\b[^<>]*>", "g");
-	const reEnd = new RegExp("<\\/(?:\\w+:)?" + tag + ">", "g");
-	const out: string[] = [];
-	let lastEnd = 0;
-	let openMatch;
-	while ((openMatch = re.exec(str))) {
-		out.push(str.slice(lastEnd, openMatch.index));
-		reEnd.lastIndex = re.lastIndex;
-		const closeMatch = reEnd.exec(str);
-		if (!closeMatch) {
-			break;
-		}
-		lastEnd = reEnd.lastIndex;
-		re.lastIndex = reEnd.lastIndex;
-	}
-	out.push(str.slice(lastEnd));
-	return out.join("");
+	chunks.push(xml.slice(offset));
+	return chunks.join("");
 }
 
 /** Parse a single rich-text run (<r>) element, extracting text and optional style */
 function parseRichTextRun(r: string, opts?: SstParseOptions): { t: string; v: string; s?: any } {
-	const textMatch = str_match_xml_ns_local(r, "t");
+	const textMatch = elementText(r, "t");
 	if (!textMatch) {
 		return { t: "s", v: "" };
 	}
-	const runObj: any = { t: "s", v: unescapeXml(textMatch[1]) };
+	const runObj: any = { t: "s", v: unescapeXml(textMatch) };
 	// Parse run properties (font/style) if present
-	const rpr = str_match_xml_ns_local(r, "rPr");
+	const rpr = elementText(r, "rPr");
 	if (rpr) {
-		runObj.s = parseRunProperties(rpr[1], opts);
+		runObj.s = parseRunProperties(rpr, opts);
 	}
 	return runObj;
 }
 
 /** Split rich-text XML into individual runs and parse each one */
 function parseRichTextRuns(rs: string, opts?: SstParseOptions): { t: string; v: string; s?: any }[] {
-	return rs
-		.replace(rregex, "")
-		.split(rend)
-		.map((r) => parseRichTextRun(r, opts))
-		.filter((r) => r.v);
+	return Array.from(scanElements(rs, "r"), (run) =>
+		parseRichTextRun(rs.slice(run.contentStart, run.contentEnd), opts),
+	).filter((run) => run.v);
 }
 
 /** Convert an array of parsed rich-text runs into an HTML string */
@@ -292,19 +257,10 @@ function richTextToHtml(rs: { t: string; v: string; s?: any }[]): string {
 		.join("");
 }
 
-/** Regex to extract text from <t> elements */
-const sitregex = /<(?:\w+:)?t\b[^<>]*>([^<]*)<\/(?:\w+:)?t>/g;
-/** Regex to detect if a string item contains rich-text runs (<r>) */
-const sirregex = /<(?:\w+:)?r\b[^<>]*>/;
-
-const richTextMainElements = new Set([
-	"r",
-	"rPr",
-	"t",
-	"rPh",
-	"phoneticPr",
+const runProperties = new Set([
 	"condense",
 	"extend",
+	"outline",
 	"shadow",
 	"rFont",
 	"sz",
@@ -314,17 +270,99 @@ const richTextMainElements = new Set([
 	"i",
 	"color",
 	"family",
+	"charset",
 	"vertAlign",
 	"scheme",
-	"extLst",
-	"ext",
 ]);
 
-/** Remove prefixes from known SpreadsheetML rich-text elements before moving a fragment to a new XML part. */
-export function normalizeRichTextXml(x: string): string {
-	return x.replace(/<(\/?)\w+:([\w.-]+)(?=[\s/>])/g, (tag, closing: string, localName: string) =>
-		richTextMainElements.has(localName) ? "<" + closing + localName : tag,
-	);
+function isRichTextChild(name: string, parent: string | undefined): boolean {
+	switch (parent) {
+		case undefined:
+			return name === "t" || name === "r" || name === "rPh" || name === "phoneticPr";
+		case "r":
+			return name === "rPr" || name === "t";
+		case "rPh":
+			return name === "t";
+		case "rPr":
+			return runProperties.has(name);
+		default:
+			return false;
+	}
+}
+
+function isRichTextAttribute(element: string, attribute: string): boolean {
+	if (element === "t") {
+		return attribute === "xml:space";
+	}
+	if (element === "rPh") {
+		return attribute === "sb" || attribute === "eb";
+	}
+	if (element === "phoneticPr") {
+		return ["fontId", "type", "alignment"].includes(attribute);
+	}
+	if (element === "color") {
+		return ["auto", "rgb", "indexed", "theme", "tint"].includes(attribute);
+	}
+	return runProperties.has(element) && attribute === "val";
+}
+
+/** Rebuild a rich-text fragment from the supported SpreadsheetML elements and attributes. */
+export function safeRichTextXml(xml: unknown, text: string): string | undefined {
+	if (typeof xml !== "string" || !xml) {
+		return;
+	}
+	const stack: string[] = [];
+	const pieces: string[] = [];
+	const attributes = /\s+([A-Za-z:]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
+	let offset = 0;
+	for (const tag of scanTags(xml)) {
+		const parent = stack.at(-1);
+		const between = xml.slice(offset, tag.start);
+		if (between.includes("<") || (parent !== "t" && between.trim())) {
+			return;
+		}
+		pieces.push(parent === "t" ? escapeXml(unescapeXml(between)) : between);
+		const rawTag = xml.slice(tag.start, tag.end);
+		const nameEnd = rawTag.search(/[\s/>]/);
+		if (tag.closing) {
+			if (stack.pop() !== tag.name || !/^<\/[\w:.-]+\s*>$/.test(rawTag)) {
+				return;
+			}
+			pieces.push("</" + tag.name + ">");
+		} else {
+			if (!isRichTextChild(tag.name, parent)) {
+				return;
+			}
+			attributes.lastIndex = nameEnd;
+			const attrs: Record<string, string> = {};
+			let end = nameEnd;
+			let attr: RegExpExecArray | null;
+			while ((attr = attributes.exec(rawTag))) {
+				const [, name, doubleQuoted, singleQuoted] = attr;
+				if (!isRichTextAttribute(tag.name, name) || Object.hasOwn(attrs, name)) {
+					return;
+				}
+				attrs[name] = unescapeXml(doubleQuoted ?? singleQuoted);
+				end = attributes.lastIndex;
+			}
+			if (!/^\s*\/?>$/.test(rawTag.slice(end))) {
+				return;
+			}
+			const element = writeXmlElement(tag.name, null, attrs);
+			pieces.push(tag.selfClosing ? element : element.slice(0, -2) + ">");
+			if (!tag.selfClosing) {
+				stack.push(tag.name);
+			}
+		}
+		offset = tag.end;
+	}
+	if (stack.length || xml.slice(offset).trim() || !pieces.length) {
+		return;
+	}
+	const normalized = pieces.join("");
+	if (parseStringItem(normalized, { cellHTML: false }).t === text) {
+		return normalized;
+	}
 }
 
 /**
@@ -338,32 +376,27 @@ export function parseStringItem(x: string, opts?: SstParseOptions): XLString {
 		return { t: "" };
 	}
 
-	if (x.match(/^\s*<(?:\w+:)?t[^>]*>/)) {
-		// Plain text: extract content between <t> and </t>
-		result.t = unescapeXml(x.slice(x.indexOf(">") + 1).split(/<\/(?:\w+:)?t>/)[0] || "", true);
+	const text = firstElement(x, "t");
+	if (text && !x.slice(0, text.start).trim()) {
+		result.t = unescapeXml(x.slice(text.contentStart, text.contentEnd), true);
 		result.r = x;
 		if (html) {
 			result.h = escapeHtml(result.t);
 		}
-	} else if (x.match(sirregex)) {
-		// Rich text: concatenate text from all runs
+	} else if (firstElement(x, "r")) {
 		result.r = x;
-		// Strip phonetic run (<rPh>) elements before extracting text
-		const stripped = str_remove_xml_ns_g_local(x, "rPh");
-		sitregex.lastIndex = 0;
-		const matches = stripped.match(sitregex) || [];
-		// Join all <t> content and strip tags to get plain text
-		result.t = unescapeXml(matches.join("").replace(XML_TAG_REGEX, ""), true);
+		const stripped = removeElements(x, "rPh");
+		result.t = Array.from(scanElements(stripped, "t"), (element) =>
+			unescapeXml(stripped.slice(element.contentStart, element.contentEnd), true),
+		).join("");
 		if (html) {
 			result.h = richTextToHtml(parseRichTextRuns(stripped, opts));
 		}
+	} else {
+		result.t = "";
 	}
 	return result;
 }
-
-/** Regex to extract complete <si> or <sstItem> elements, including self-closing entries. */
-const sstr =
-	/<(?:\w+:)?(?:si|sstItem)\b[^>]*\/>|<(?:\w+:)?(?:si|sstItem)\b[^>]*>([\s\S]*?)<\/(?:\w+:)?(?:si|sstItem)\s*>/g;
 
 /**
  * Parse the Shared String Table (SST) XML into an array of string entries.
@@ -382,27 +415,24 @@ export function parseSstXml(data: string, opts?: SstParseOptions): SST {
 	}
 	assertXmlPartLimits("sharedStrings.xml", data, opts);
 
-	const sst = str_match_xml_ns_local(data, "sst");
-	if (sst) {
-		// Preserve one array slot per SST element so later cell indexes do not shift.
-		sstr.lastIndex = 0;
-		const stringItems = Array.from(sst[1].matchAll(sstr), (match) => match[1] ?? "");
+	for (const sst of scanTags(data)) {
+		if (sst.name !== "sst" || sst.closing) {
+			continue;
+		}
+		const body = sst.selfClosing ? "" : data.slice(sst.end);
 		const maxSharedStringItems = xmlOptionLimit(
 			opts?.maxSharedStringItems,
 			DEFAULT_MAX_SHARED_STRING_ITEMS,
 			"maxSharedStringItems",
 		);
-		assertXmlCountWithinLimit("shared string item", stringItems.length, maxSharedStringItems);
-		for (let i = 0; i < stringItems.length; ++i) {
-			const parsedItem = parseStringItem(stringItems[i].trim(), opts);
-			if (parsedItem != null) {
-				strings[strings.length] = parsedItem;
-			}
+		for (const item of scanElements(body, ["si", "sstItem"], false, "sst")) {
+			assertXmlCountWithinLimit("shared string item", strings.length + 1, maxSharedStringItems);
+			strings.push(parseStringItem(body.slice(item.contentStart, item.contentEnd).trim(), opts));
 		}
-		// Extract count/uniqueCount attributes from the <sst> opening tag
-		const tag = parseXmlTag(sst[0].slice(0, sst[0].indexOf(">")), undefined, undefined, opts);
+		const tag = parseXmlTag(data.slice(sst.start, sst.end), undefined, undefined, opts);
 		strings.Count = tag.count;
 		strings.Unique = tag.uniquecount;
+		break;
 	}
 	return strings;
 }
@@ -417,12 +447,17 @@ const straywsregex = /^\s|\s$|[\t\n\r]/;
  * @param opts - Options; bookSST must be true to produce output
  * @returns Complete sharedStrings.xml string, or empty string if bookSST is false
  */
-export function writeSstXml(sst: SST, opts: { bookSST?: boolean }): string {
+export function writeSstXml(sst: SST, opts: { bookSST?: boolean; outputBudget?: WorksheetCellBudget }): string {
 	if (!opts.bookSST) {
 		return "";
 	}
-	const lines: string[] = [XML_HEADER];
-	lines.push(
+	const lines: string[] = [];
+	const append = (part: string): void => {
+		opts.outputBudget?.charge("XLSX output character", part.length);
+		lines.push(part);
+	};
+	append(XML_HEADER);
+	append(
 		writeXmlElement("sst", null, {
 			xmlns: XMLNS_main[0],
 			count: String(sst.Count),
@@ -434,10 +469,17 @@ export function writeSstXml(sst: SST, opts: { bookSST?: boolean }): string {
 			continue;
 		}
 		const entry = sst[i];
+		opts.outputBudget?.check(
+			"XLSX shared string character",
+			Math.max(
+				typeof entry.t === "string" ? entry.t.length : 0,
+				typeof entry.r === "string" ? entry.r.length : 0,
+			),
+		);
 		let sitag = "<si>";
-		if (entry.r) {
-			// Preserve original rich-text XML
-			sitag += normalizeRichTextXml(entry.r);
+		const richText = safeRichTextXml(entry.r, entry.t ?? "");
+		if (richText !== undefined) {
+			sitag += richText;
 		} else {
 			sitag += "<t";
 			if (!entry.t) {
@@ -453,10 +495,10 @@ export function writeSstXml(sst: SST, opts: { bookSST?: boolean }): string {
 			sitag += ">" + escapeXml(entry.t) + "</t>";
 		}
 		sitag += "</si>";
-		lines.push(sitag);
+		append(sitag);
 	}
 	if (lines.length > 2) {
-		lines.push("</sst>");
+		append("</sst>");
 		// Convert self-closing <sst .../> to opening tag <sst ...>
 		lines[1] = lines[1].replace("/>", ">");
 	}

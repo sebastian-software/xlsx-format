@@ -1,3 +1,4 @@
+import { XLSX_MAX_COLUMNS, XLSX_MAX_ROWS } from "./worksheet-budget.js";
 import type { CellAddress, CellObject, Range, WorkSheet } from "../types.js";
 import { XlsxError } from "../errors.js";
 
@@ -293,4 +294,50 @@ export function quoteSheetName(sname: string): string {
 		return "'" + sname.replace(/'/g, "''") + "'";
 	}
 	return sname;
+}
+
+/** Decode a canonical cell reference that fits in an XLSX worksheet. */
+export function decodeWorksheetCell(ref: unknown): CellAddress | undefined {
+	if (typeof ref !== "string" || !/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(ref)) {
+		return;
+	}
+	const address = decodeCell(ref);
+	if (address.r < XLSX_MAX_ROWS && address.c < XLSX_MAX_COLUMNS) {
+		return address;
+	}
+}
+
+/** Enumerate populated cells without traversing holes in dense arrays. */
+export function* worksheetCells(sheet: WorkSheet): Generator<{ r: number; c: number; cell: CellObject }> {
+	const data = sheet["!data"];
+	if (data) {
+		for (const rowKey of Object.keys(data)) {
+			const r = Number(rowKey);
+			if (!Number.isInteger(r) || String(r) !== rowKey || r < 0 || r >= XLSX_MAX_ROWS) {
+				continue;
+			}
+			const row = data[r];
+			if (!row) {
+				continue;
+			}
+			for (const columnKey of Object.keys(row)) {
+				const c = Number(columnKey);
+				if (!Number.isInteger(c) || String(c) !== columnKey || c < 0 || c >= XLSX_MAX_COLUMNS) {
+					continue;
+				}
+				const cell = row[c];
+				if (cell) {
+					yield { r, c, cell };
+				}
+			}
+		}
+	} else {
+		for (const ref of Object.keys(sheet)) {
+			const address = decodeWorksheetCell(ref);
+			const cell = address && (sheet[ref] as CellObject | undefined);
+			if (address && cell) {
+				yield { ...address, cell };
+			}
+		}
+	}
 }
