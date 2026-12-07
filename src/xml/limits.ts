@@ -65,7 +65,12 @@ export function assertXmlPartLimits(partName: string, data: string, opts?: XmlLi
 	let depth = 0;
 	let offset = -1;
 	while ((offset = data.indexOf("<", offset + 1)) !== -1) {
-		assertXmlCountWithinLimit(`${partName} tag`, ++tagCount, maxXmlTags);
+		if (++tagCount > maxXmlTags) {
+			throw new XlsxError(
+				"LIMIT_EXCEEDED",
+				`Invalid XML: ${partName} tag count ${tagCount} exceeds limit ${maxXmlTags}`,
+			);
+		}
 		const closeOffset = data.indexOf(">", offset + 1);
 		const tagLength = closeOffset === -1 ? data.length - offset : closeOffset - offset + 1;
 		if (tagLength > maxXmlTagLength) {
@@ -82,16 +87,17 @@ export function assertXmlPartLimits(partName: string, data: string, opts?: XmlLi
 			++tagStart;
 		}
 		const first = data.charCodeAt(tagStart);
-		const isClosingTag = first === 47;
-		const isProcessingOrDeclaration = first === 33 || first === 63;
-		const isSelfClosing = data.charCodeAt(closeOffset - 1) === 47;
-		if (isClosingTag) {
-			depth = Math.max(0, depth - 1);
-		} else if (!isProcessingOrDeclaration && !isSelfClosing && ++depth > maxXmlNestingDepth) {
-			throw new XlsxError(
-				"LIMIT_EXCEEDED",
-				`Invalid XML: ${partName} nesting depth ${depth} exceeds limit ${maxXmlNestingDepth}`,
-			);
+		if (first === 47) {
+			if (depth > 0) {
+				--depth;
+			}
+		} else if (first !== 33 && first !== 63 && data.charCodeAt(closeOffset - 1) !== 47) {
+			if (++depth > maxXmlNestingDepth) {
+				throw new XlsxError(
+					"LIMIT_EXCEEDED",
+					`Invalid XML: ${partName} nesting depth ${depth} exceeds limit ${maxXmlNestingDepth}`,
+				);
+			}
 		}
 		offset = closeOffset;
 	}

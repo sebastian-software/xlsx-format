@@ -23,7 +23,7 @@ import { parseSstXml } from "./shared-strings.js";
 import { parseStylesXml } from "./styles.js";
 import { parse_theme_xml } from "./theme.js";
 import { parseWorkbookXml } from "./workbook.js";
-import { parseWorksheetXml, resolveSharedStrings } from "./worksheet.js";
+import { parseWorksheetXml } from "./worksheet.js";
 import { parseCommentsXml, parseTcmntXml, parsePeopleXml, insertCommentsIntoSheet } from "./comments.js";
 import { parseVml } from "./vml.js";
 import { parseMetadataXml } from "./metadata.js";
@@ -176,10 +176,7 @@ function parse_sheet(
 		opts.workbookCellBudget,
 	);
 	const sheetOptions = { ...opts, sheetCellBudget: budget };
-	const _ws = parseWorksheetXml(data, sheetOptions, idx, relationships, wb, themes, styles);
-
-	// Replace SST index placeholders with actual string values
-	resolveSharedStrings(_ws, strs, opts);
+	const _ws = parseWorksheetXml(data, sheetOptions, idx, relationships, wb, themes, styles, strs, true);
 
 	sheets[sheetName] = _ws;
 
@@ -316,7 +313,7 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 		// Shared String Table
 		if (dir.sst) {
 			const sstData = getZipData(zip, stripLeadingSlash(dir.sst), false, options)!;
-			strs = parseSstXml(sstData, options);
+			strs = parseSstXml(sstData, options, true);
 		}
 
 		// Theme (color scheme for styled cells)

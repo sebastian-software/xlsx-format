@@ -376,6 +376,16 @@ export function parseStringItem(x: string, opts?: SstParseOptions): XLString {
 		return { t: "" };
 	}
 
+	if (x.startsWith("<t>") && x.endsWith("</t>") && x.indexOf("<", 3) === x.length - 4) {
+		// Common fast path: plain <t>...</t> without attributes or namespace prefix
+		result.t = unescapeXml(x.slice(3, -4), true);
+		result.r = x;
+		if (html) {
+			result.h = escapeHtml(result.t);
+		}
+		return result;
+	}
+
 	const text = firstElement(x, "t");
 	if (text && !x.slice(0, text.start).trim()) {
 		result.t = unescapeXml(x.slice(text.contentStart, text.contentEnd), true);
@@ -406,14 +416,118 @@ export function parseStringItem(x: string, opts?: SstParseOptions): XLString {
  *
  * @param data - Raw XML string of sharedStrings.xml
  * @param opts - Options controlling HTML generation (cellHTML)
+ * @param skipPartLimitCheck - Internal flag when caller already checked part limits
  * @returns Array of parsed string entries with Count and Unique metadata
  */
-export function parseSstXml(data: string, opts?: SstParseOptions): SST {
+export function parseSstXml(data: string, opts?: SstParseOptions, skipPartLimitCheck?: boolean): SST {
 	const strings: SST = [];
 	if (!data) {
 		return strings;
 	}
-	assertXmlPartLimits("sharedStrings.xml", data, opts);
+	if (!skipPartLimitCheck) {
+		assertXmlPartLimits("sharedStrings.xml", data, opts);
+	}
+
+	// Fast linear scan for standard unprefixed <sst>...<si>...</si>...</sst> without comments/CDATA
+	if (data.indexOf("<!--") === -1 && data.indexOf("<![CDATA[") === -1) {
+		const sstStart = data.indexOf("<sst");
+		if (sstStart !== -1) {
+			const afterName = data.charCodeAt(sstStart + 4);
+			if (afterName === 62 || afterName <= 32 || afterName === 47) {
+				const sstTagEnd = data.indexOf(">", sstStart + 4);
+				if (sstTagEnd !== -1) {
+					const maxSharedStringItems = xmlOptionLimit(
+						opts?.maxSharedStringItems,
+						DEFAULT_MAX_SHARED_STRING_ITEMS,
+						"maxSharedStringItems",
+					);
+					const selfClosing = data.charCodeAt(sstTagEnd - 1) === 47;
+					const sstClose = selfClosing ? sstTagEnd + 1 : data.indexOf("</sst>", sstTagEnd + 1);
+					if (sstClose !== -1 && data.indexOf("<sstItem", sstTagEnd + 1) === -1) {
+						let pos = sstTagEnd + 1;
+						let fallback = false;
+						while (pos < sstClose) {
+							const open = data.indexOf("<", pos);
+							if (open === -1 || open >= sstClose) {
+								break;
+							}
+							if (
+								data.charCodeAt(open + 1) === 115 &&
+								data.charCodeAt(open + 2) === 105 &&
+								(data.charCodeAt(open + 3) === 62 ||
+									data.charCodeAt(open + 3) <= 32 ||
+									data.charCodeAt(open + 3) === 47)
+							) {
+								const tagEnd = data.indexOf(">", open + 3);
+								if (tagEnd === -1 || tagEnd >= sstClose) {
+									fallback = true;
+									break;
+								}
+								assertXmlCountWithinLimit(
+									"shared string item",
+									strings.length + 1,
+									maxSharedStringItems,
+								);
+								if (data.charCodeAt(tagEnd - 1) === 47) {
+									strings.push({ t: "" });
+									pos = tagEnd + 1;
+								} else {
+									const close = data.indexOf("</si>", tagEnd + 1);
+									if (close === -1 || close > sstClose) {
+										fallback = true;
+										break;
+									}
+									const bodyStart = tagEnd + 1;
+									// Ultra-fast path for <si><t>...</t></si>
+									if (
+										close - bodyStart >= 7 &&
+										data.charCodeAt(bodyStart) === 60 &&
+										data.charCodeAt(bodyStart + 1) === 116 &&
+										data.charCodeAt(bodyStart + 2) === 62 &&
+										data.endsWith("</t>", close) &&
+										data.indexOf("<", bodyStart + 3) === close - 4
+									) {
+										const raw = data.slice(bodyStart, close);
+										const text = unescapeXml(data.slice(bodyStart + 3, close - 4), true);
+										if (opts ? opts.cellHTML !== false : true) {
+											strings.push({ t: text, r: raw, h: escapeHtml(text) });
+										} else {
+											strings.push({ t: text, r: raw });
+										}
+									} else {
+										strings.push(parseStringItem(data.slice(bodyStart, close).trim(), opts));
+									}
+									pos = close + 5;
+								}
+							} else {
+								// Prefixed or unexpected element -> fall back to full scanner
+								if (data.charCodeAt(open + 1) !== 47 && data.charCodeAt(open + 1) !== 63) {
+									const colon = data.indexOf(":", open + 1);
+									const gt = data.indexOf(">", open + 1);
+									if (colon !== -1 && colon < gt) {
+										fallback = true;
+										break;
+									}
+								}
+								const gt = data.indexOf(">", open + 1);
+								if (gt === -1 || gt >= sstClose) {
+									break;
+								}
+								pos = gt + 1;
+							}
+						}
+						if (!fallback) {
+							const tag = parseXmlTag(data.slice(sstStart, sstTagEnd + 1), undefined, undefined, opts);
+							strings.Count = tag.count;
+							strings.Unique = tag.uniquecount;
+							return strings;
+						}
+						strings.length = 0;
+					}
+				}
+			}
+		}
+	}
 
 	for (const sst of scanTags(data)) {
 		if (sst.name !== "sst" || sst.closing) {

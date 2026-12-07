@@ -3,9 +3,30 @@ import pkg from "../package.json" with { type: "json" };
 
 export default defineArdoConfig({
 	base: "/xlsx-format/",
+	siteUrl: "https://sebastian-software.github.io",
 	title: "xlsx-format",
 	description:
-		"The XLSX library your bundler will thank you for. Zero dependencies. Promise-based read/write APIs. TypeScript-first.",
+		"Fast, zero-dependency XLSX reader and writer for TypeScript, Node.js, browsers, and the edge. Promise-based APIs with built-in report styling.",
+
+	navigation: {
+		viewTransitions: true,
+		speculation: "prefetch",
+	},
+
+	seo: {
+		llms: {
+			includeFull: true,
+			pages: true,
+		},
+		sitemap: true,
+		robots: {
+			contentSignals: {
+				search: true,
+				aiInput: true,
+			},
+		},
+		jsonLd: true,
+	},
 
 	linkCheck: {
 		level: "error",

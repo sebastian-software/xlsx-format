@@ -1,6 +1,6 @@
-import type { WorkSheet, Sheet2CSVOpts, Range, CSV2SheetOpts } from "../types.js";
+import type { WorkSheet, Sheet2CSVOpts, Range, CSV2SheetOpts, CellObject } from "../types.js";
 import { XlsxError } from "../errors.js";
-import { encodeCol, safeDecodeRange, getCell } from "../utils/cell.js";
+import { encodeCol, safeDecodeRange } from "../utils/cell.js";
 import { clampLargeExportRange } from "../utils/export-range.js";
 import { formatCellForOutput, getCellDateTimeFormatKind } from "./format.js";
 import { arrayToSheet } from "./aoa.js";
@@ -85,29 +85,38 @@ function buildCsvRow(
 	rowCount: number,
 	options: any,
 	outputBudget: WorksheetCellBudget,
+	isoDateOutput: boolean,
 ): string | null {
 	let isempty = true;
 	const row: string[] = [];
+	const denseData = sheet["!data"];
+	const denseRow = denseData != null ? denseData[rowIndex] : undefined;
+	const rowStr = denseData == null ? String(rowIndex + 1) : "";
+	const rawNumbers = !!options.rawNumbers;
 
 	for (let colIdx = range.s.c; colIdx <= range.e.c; ++colIdx) {
 		// Skip hidden columns (cols[colIdx] is undefined for hidden ones)
-		if (!cols[colIdx]) {
+		const colName = cols[colIdx];
+		if (!colName) {
 			continue;
 		}
-		const val = getCell(sheet, rowIndex, colIdx);
+		const val = denseData != null ? denseRow?.[colIdx] : (sheet[colName + rowStr] as CellObject | undefined);
 		let txt = "";
 		if (val == null) {
 			txt = "";
 		} else if (val.v != null) {
 			isempty = false;
-			const fmtKind = getCellDateTimeFormatKind(val, options);
-			const useDateOutput =
-				options.dateOutput === "iso" && (val.t === "d" || fmtKind === "date" || fmtKind === "datetime");
+			let useDateOutput = false;
+			if (isoDateOutput) {
+				if (val.t === "d") {
+					useDateOutput = true;
+				} else {
+					const fmtKind = getCellDateTimeFormatKind(val, options);
+					useDateOutput = fmtKind === "date" || fmtKind === "datetime";
+				}
+			}
 			txt =
-				"" +
-				(options.rawNumbers && val.t === "n" && !useDateOutput
-					? val.v
-					: formatCellForOutput(val, null, options));
+				"" + (rawNumbers && val.t === "n" && !useDateOutput ? val.v : formatCellForOutput(val, null, options));
 			outputBudget.check("CSV field character", txt.length);
 			txt = escapeFormulaText(txt, options);
 			txt = quoteCsvField(txt, fieldSeparator, recordSeparator, outputBudget, options.forceQuotes);
@@ -177,6 +186,7 @@ export function sheetToCsv(sheet: WorkSheet, opts?: Sheet2CSVOpts): string {
 	}
 
 	const outputBudget = new WorksheetCellBudget(options.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
+	const isoDateOutput = options.dateOutput === "iso";
 	let rowCount = 0;
 	for (let rowIdx = range.s.r; rowIdx <= range.e.r; ++rowIdx) {
 		if ((rowinfo[rowIdx] || {}).hidden) {
@@ -192,6 +202,7 @@ export function sheetToCsv(sheet: WorkSheet, opts?: Sheet2CSVOpts): string {
 			rowCount,
 			options,
 			outputBudget,
+			isoDateOutput,
 		);
 		if (row == null) {
 			continue;
@@ -270,36 +281,58 @@ function parseCsv(text: string, sep: string, opts: CSV2SheetOpts): any[][] {
 		return sheetRows > 0 && rows.length >= sheetRows;
 	};
 
+	const sepCode = sep.length > 0 ? sep.charCodeAt(0) : -1;
+	const singleCharSep = sep.length === 1;
+
 	while (i < len) {
 		beginRow();
-		if (text[i] === '"') {
-			// Quoted field
-			let val = "";
+		const ch = text.charCodeAt(i);
+		if (ch === 34) {
+			// Quoted field: slice contiguous spans between escaped quotes
 			i++; // skip opening quote
+			let segStart = i;
+			let parts: string[] | null = null;
+			let val = "";
 			while (i < len) {
-				if (text[i] === '"') {
-					if (i + 1 < len && text[i + 1] === '"') {
-						// Escaped double-quote
-						val += '"';
-						i += 2;
+				const qIdx = text.indexOf('"', i);
+				if (qIdx === -1) {
+					if (parts) {
+						parts.push(text.slice(segStart));
+						val = parts.join("");
 					} else {
-						// Closing quote
-						i++; // skip closing quote
-						break;
+						val = text.slice(segStart);
 					}
+					i = len;
+					break;
+				}
+				if (qIdx + 1 < len && text.charCodeAt(qIdx + 1) === 34) {
+					// Escaped double-quote
+					if (!parts) {
+						parts = [];
+					}
+					parts.push(text.slice(segStart, qIdx + 1));
+					i = qIdx + 2;
+					segStart = i;
 				} else {
-					val += text[i];
-					i++;
+					// Closing quote
+					if (parts) {
+						parts.push(text.slice(segStart, qIdx));
+						val = parts.join("");
+					} else {
+						val = text.slice(segStart, qIdx);
+					}
+					i = qIdx + 1;
+					break;
 				}
 			}
 			pushField(val);
 			afterSeparator = false;
 			// After closing quote, expect separator, newline, or end
-			if (i < len && text[i] === sep) {
+			if (i < len && (singleCharSep ? text.charCodeAt(i) === sepCode : text[i] === sep)) {
 				i++;
 				afterSeparator = true;
-			} else if (i < len && (text[i] === "\r" || text[i] === "\n")) {
-				if (text[i] === "\r" && i + 1 < len && text[i + 1] === "\n") {
+			} else if (i < len && (text.charCodeAt(i) === 13 || text.charCodeAt(i) === 10)) {
+				if (text.charCodeAt(i) === 13 && i + 1 < len && text.charCodeAt(i + 1) === 10) {
 					i++;
 				}
 				i++;
@@ -307,15 +340,15 @@ function parseCsv(text: string, sep: string, opts: CSV2SheetOpts): any[][] {
 					return rows;
 				}
 			}
-		} else if (text[i] === sep) {
+		} else if (singleCharSep ? ch === sepCode : text[i] === sep) {
 			pushField("");
 			i++;
 			afterSeparator = true;
-		} else if (text[i] === "\r" || text[i] === "\n") {
+		} else if (ch === 13 || ch === 10) {
 			if (afterSeparator) {
 				pushField("");
 			}
-			if (text[i] === "\r" && i + 1 < len && text[i + 1] === "\n") {
+			if (ch === 13 && i + 1 < len && text.charCodeAt(i + 1) === 10) {
 				i++;
 			}
 			i++;
@@ -323,19 +356,28 @@ function parseCsv(text: string, sep: string, opts: CSV2SheetOpts): any[][] {
 				return rows;
 			}
 		} else {
-			// Unquoted field
-			let val = "";
-			while (i < len && text[i] !== sep && text[i] !== "\r" && text[i] !== "\n") {
-				val += text[i];
-				i++;
+			// Unquoted field: scan to next separator or newline and slice once
+			const start = i;
+			if (singleCharSep) {
+				while (i < len) {
+					const c = text.charCodeAt(i);
+					if (c === sepCode || c === 13 || c === 10) {
+						break;
+					}
+					i++;
+				}
+			} else {
+				while (i < len && text[i] !== sep && text.charCodeAt(i) !== 13 && text.charCodeAt(i) !== 10) {
+					i++;
+				}
 			}
-			pushField(val);
+			pushField(text.slice(start, i));
 			afterSeparator = false;
-			if (i < len && text[i] === sep) {
+			if (i < len && (singleCharSep ? text.charCodeAt(i) === sepCode : text[i] === sep)) {
 				i++;
 				afterSeparator = true;
-			} else if (i < len && (text[i] === "\r" || text[i] === "\n")) {
-				if (text[i] === "\r" && i + 1 < len && text[i + 1] === "\n") {
+			} else if (i < len && (text.charCodeAt(i) === 13 || text.charCodeAt(i) === 10)) {
+				if (text.charCodeAt(i) === 13 && i + 1 < len && text.charCodeAt(i + 1) === 10) {
 					i++;
 				}
 				i++;

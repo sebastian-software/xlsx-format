@@ -1,11 +1,18 @@
 import { elementText, firstElement, scanElements, scanTags } from "../xml/scan.js";
-import { DEFAULT_MAX_IMPORT_CELLS, WorksheetCellBudget } from "../utils/worksheet-budget.js";
+import {
+	DEFAULT_MAX_IMPORT_CELLS,
+	WorksheetCellBudget,
+	XLSX_MAX_COLUMNS,
+	XLSX_MAX_ROWS,
+} from "../utils/worksheet-budget.js";
 import { parseXmlTag, XML_HEADER } from "../xml/parser.js";
 import { unescapeXml, escapeXml } from "../xml/escape.js";
 import { writeXmlTag, writeXmlElement } from "../xml/writer.js";
 import { XMLNS_main, XMLNS } from "../xml/namespaces.js";
-import { decodeWorksheetCell, encodeCell, encodeRange, safeDecodeRange, worksheetCells } from "../utils/cell.js";
+import { decodeCell, decodeWorksheetCell, encodeCell, encodeRange, safeDecodeRange } from "../utils/cell.js";
 import type { WorkSheet } from "../types.js";
+
+const SPARSE_CELL_REF_RE = /^[A-Z]{1,3}[1-9]\d*$/;
 
 /**
  * Collect cell comments for serialization without mutating the worksheet.
@@ -16,10 +23,7 @@ import type { WorkSheet } from "../types.js";
  */
 export function collectCellComments(sheet: WorkSheet, budget?: WorksheetCellBudget): [string, any[]][] {
 	const out: [string, any[]][] = [];
-	const add = (ref: string, cell: any): void => {
-		if (!Array.isArray(cell?.c) || cell.c.length === 0) {
-			return;
-		}
+	const pushComments = (ref: string, cell: any): void => {
 		budget?.charge("worksheet comment", cell.c.length);
 		const comments = cell.c.map((comment: any) => ({ ...comment }));
 		if (cell.c.hidden != null) {
@@ -28,10 +32,86 @@ export function collectCellComments(sheet: WorkSheet, budget?: WorksheetCellBudg
 		out.push([ref, comments]);
 	};
 
-	for (const { r, c, cell } of worksheetCells(sheet)) {
-		budget?.charge("worksheet comment scan cell", 1);
-		if (cell.c?.length) {
-			add(encodeCell({ r, c }), cell);
+	const denseRows = (sheet as any)["!data"] as any[] | undefined;
+	if (denseRows != null) {
+		const scanDenseRow = (rowIndex: number, row: any[]): void => {
+			if (row.length <= 1024) {
+				for (let columnIndex = 0; columnIndex < row.length; ++columnIndex) {
+					const cell = row[columnIndex];
+					if (!cell) {
+						continue;
+					}
+					budget?.charge("worksheet comment scan cell", 1);
+					if (Array.isArray(cell.c) && cell.c.length > 0) {
+						pushComments(encodeCell({ r: rowIndex, c: columnIndex }), cell);
+					}
+				}
+			} else {
+				for (const columnKey of Object.keys(row)) {
+					const columnIndex = Number(columnKey);
+					if (
+						!Number.isInteger(columnIndex) ||
+						String(columnIndex) !== columnKey ||
+						columnIndex < 0 ||
+						columnIndex >= XLSX_MAX_COLUMNS
+					) {
+						continue;
+					}
+					const cell = row[columnIndex];
+					if (!cell) {
+						continue;
+					}
+					budget?.charge("worksheet comment scan cell", 1);
+					if (Array.isArray(cell.c) && cell.c.length > 0) {
+						pushComments(encodeCell({ r: rowIndex, c: columnIndex }), cell);
+					}
+				}
+			}
+		};
+		if (denseRows.length <= 65_536) {
+			for (let rowIndex = 0; rowIndex < denseRows.length; ++rowIndex) {
+				const row = denseRows[rowIndex];
+				if (row) {
+					scanDenseRow(rowIndex, row);
+				}
+			}
+		} else {
+			for (const rowKey of Object.keys(denseRows)) {
+				const rowIndex = Number(rowKey);
+				if (
+					!Number.isInteger(rowIndex) ||
+					String(rowIndex) !== rowKey ||
+					rowIndex < 0 ||
+					rowIndex >= XLSX_MAX_ROWS
+				) {
+					continue;
+				}
+				const row = denseRows[rowIndex];
+				if (row) {
+					scanDenseRow(rowIndex, row);
+				}
+			}
+		}
+	} else {
+		for (const ref of Object.keys(sheet)) {
+			if (ref.charCodeAt(0) === 33) {
+				continue;
+			}
+			const cell = (sheet as any)[ref];
+			if (!cell) {
+				continue;
+			}
+			if (!SPARSE_CELL_REF_RE.test(ref)) {
+				continue;
+			}
+			const address = decodeCell(ref);
+			if (address.r >= XLSX_MAX_ROWS || address.c >= XLSX_MAX_COLUMNS) {
+				continue;
+			}
+			budget?.charge("worksheet comment scan cell", 1);
+			if (Array.isArray(cell.c) && cell.c.length > 0) {
+				pushComments(ref, cell);
+			}
 		}
 	}
 

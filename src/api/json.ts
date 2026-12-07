@@ -37,16 +37,25 @@ function buildJsonRow(
 	rowIndex: number,
 	header: number,
 	headers: any[],
+	colNames: string[] | null,
 	options: any,
+	raw: boolean,
+	isoDateOutput: boolean,
+	convertToLocal: boolean,
 ): { row: any; isempty: boolean } {
 	const defval = options.defval;
-	const raw = options.raw || !Object.hasOwn(options, "raw");
+	const hasRawNumbers = typeof options.rawNumbers === "boolean";
+	const rawNumbers = options.rawNumbers;
 	let isempty = true;
 	// header===1 means output as arrays (numeric indices), otherwise as objects
 	const row: any = header === 1 ? [] : {};
 
+	const denseData = sheet["!data"];
+	const denseRow = denseData != null ? denseData[rowIndex] : undefined;
+	const rowStr = denseData == null ? String(rowIndex + 1) : "";
 	for (let colIdx = range.s.c; colIdx <= range.e.c; ++colIdx) {
-		const val = getCell(sheet, rowIndex, colIdx);
+		const val =
+			denseData != null ? denseRow?.[colIdx] : (sheet[colNames![colIdx] + rowStr] as CellObject | undefined);
 		if (val == null || val.t === undefined) {
 			// No cell: use default value if provided, otherwise skip
 			if (defval === undefined) {
@@ -67,6 +76,7 @@ function buildJsonRow(
 			}
 			continue;
 		}
+		let fmtKind: string | undefined;
 		switch (val.t) {
 			case "z": // stub/blank cell
 				if (cellValue == null) {
@@ -82,7 +92,7 @@ function buildJsonRow(
 				break;
 			case "n": {
 				// Number may actually represent a date if the format is date-like.
-				const fmtKind = getCellDateTimeFormatKind(val, options);
+				fmtKind = getCellDateTimeFormatKind(val, options);
 				if (fmtKind === "none" || fmtKind === "time") {
 					break;
 				}
@@ -94,33 +104,39 @@ function buildJsonRow(
 			}
 			/* falls through */
 			case "d": // date
-				if (!(options && (options.UTC || options.raw === false || options.dateOutput === "iso"))) {
-					cellValue = utcToLocal(new Date(cellValue));
+				if (convertToLocal) {
+					cellValue = utcToLocal(cellValue instanceof Date ? cellValue : new Date(cellValue));
 				}
 				break;
 			default:
 				throw new XlsxError("INVALID_ARGUMENT", "unrecognized type " + val.t);
 		}
-		if (headers[colIdx] != null) {
+		const headerKey = headers[colIdx];
+		if (headerKey != null) {
 			if (cellValue == null) {
 				if (val.t === "e" && cellValue === null) {
-					setRowValue(row, headers[colIdx], null);
+					setRowValue(row, headerKey, null);
 				} else if (defval !== undefined) {
-					setRowValue(row, headers[colIdx], defval);
+					setRowValue(row, headerKey, defval);
 				} else if (raw && cellValue === null) {
-					setRowValue(row, headers[colIdx], null);
+					setRowValue(row, headerKey, null);
 				} else {
 					continue;
 				}
 			} else {
 				// Use raw value when rawNumbers/raw is set, otherwise format for display
-				const useRaw = val.t === "n" && typeof options.rawNumbers === "boolean" ? options.rawNumbers : raw;
-				const fmtKind = getCellDateTimeFormatKind(val, options);
-				const useDateOutput =
-					options.dateOutput === "iso" && (val.t === "d" || fmtKind === "date" || fmtKind === "datetime");
+				const useRaw = val.t === "n" && hasRawNumbers ? rawNumbers : raw;
+				let useDateOutput = false;
+				if (isoDateOutput) {
+					if (val.t === "d") {
+						useDateOutput = true;
+					} else if (val.t === "n") {
+						useDateOutput = fmtKind === "date" || fmtKind === "datetime";
+					}
+				}
 				setRowValue(
 					row,
-					headers[colIdx],
+					headerKey,
 					useDateOutput || !useRaw
 						? formatCellForOutput(val, useDateOutput ? cellValue : undefined, options)
 						: cellValue,
@@ -263,12 +279,35 @@ export function sheetToJson<T = any>(sheet: WorkSheet, opts?: Sheet2JSONOpts): T
 		}
 	}
 
+	const dense = sheet["!data"] != null;
+	const colNames: string[] | null = dense ? null : [];
+	if (colNames) {
+		for (let colIdx = decodedRange.s.c; colIdx <= decodedRange.e.c; ++colIdx) {
+			colNames[colIdx] = encodeCol(colIdx);
+		}
+	}
+
+	const raw = options.raw || !Object.hasOwn(options, "raw");
+	const isoDateOutput = options.dateOutput === "iso";
+	const convertToLocal = !options.UTC && options.raw !== false && !isoDateOutput;
+
 	// Build data rows starting after the header row (unless offset is 0)
 	for (rowIdx = decodedRange.s.r + offset; rowIdx <= decodedRange.e.r; ++rowIdx) {
 		if ((rowinfo[rowIdx] || {}).hidden) {
 			continue;
 		}
-		const row = buildJsonRow(sheet, decodedRange, rowIdx, header, headers, options);
+		const row = buildJsonRow(
+			sheet,
+			decodedRange,
+			rowIdx,
+			header,
+			headers,
+			colNames,
+			options,
+			raw,
+			isoDateOutput,
+			convertToLocal,
+		);
 		if (!row.isempty || (header === 1 ? options.blankrows !== false : !!options.blankrows)) {
 			out[outputIndex++] = row.row;
 		}
@@ -347,18 +386,21 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 	if (nextHeaders.length > maxColumns) {
 		throw new XlsxError("LIMIT_EXCEEDED", "JSON input exceeds XLSX column limit");
 	}
-	for (const [index, key] of nextHeaders.entries()) {
+	for (let i = 0; i < nextHeaders.length; ++i) {
+		const key = nextHeaders[i];
 		if (!indexes.has(key)) {
-			indexes.set(key, index);
+			indexes.set(key, i);
 		}
 	}
 	const budget = new WorksheetCellBudget(options.maxWorksheetCells, DEFAULT_MAX_IMPORT_CELLS);
 	// Empty objects still consume a row in dense mode.
 	budget.charge("worksheet JSON row", jsonData.length);
-	const rowKeys = jsonData.map((row) => {
-		const keys = Object.keys(row);
+	const rowKeys: string[][] = [];
+	for (let r = 0; r < jsonData.length; ++r) {
+		const keys = Object.keys(jsonData[r]);
 		budget.charge("worksheet cell", keys.length);
-		for (const key of keys) {
+		for (let ki = 0; ki < keys.length; ++ki) {
+			const key = keys[ki];
 			if (indexes.has(key)) {
 				continue;
 			}
@@ -368,8 +410,8 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 			indexes.set(key, nextHeaders.length);
 			nextHeaders.push(key);
 		}
-		return keys;
-	});
+		rowKeys[r] = keys;
+	}
 	if (offset) {
 		budget.charge("worksheet header cell", nextHeaders.length);
 	}
@@ -377,23 +419,48 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 		headers.push(nextHeaders[i]);
 	}
 
-	jsonData.forEach((rowObj, rowIdx) => {
-		if (dense && !worksheet["!data"][originRow + rowIdx + offset]) {
-			worksheet["!data"][originRow + rowIdx + offset] = [];
+	const colNames: string[] = [];
+	const getColName = (col: number): string => {
+		let name = colNames[col];
+		if (name === undefined) {
+			name = encodeCol(col);
+			colNames[col] = name;
 		}
-		const denseRow = dense ? worksheet["!data"][originRow + rowIdx + offset] : null;
-		rowKeys[rowIdx].forEach((key) => {
+		return name;
+	};
+	const isFreshSheet = existingSheet == null;
+	const defaultDateFmt = options.dateNF || formatTable[14];
+	const useUtc = !!options.UTC;
+	const useCellDates = !!options.cellDates;
+	const useNullError = !!options.nullError;
+
+	for (let rowIdx = 0; rowIdx < jsonData.length; ++rowIdx) {
+		const rowObj = jsonData[rowIdx];
+		const targetRow = originRow + rowIdx + offset;
+		let denseRow: any = null;
+		if (dense) {
+			denseRow = worksheet["!data"][targetRow];
+			if (!denseRow) {
+				denseRow = [];
+				worksheet["!data"][targetRow] = denseRow;
+			}
+		}
+		const rowStr = dense ? "" : String(targetRow + 1);
+		const keys = rowKeys[rowIdx];
+		for (let ki = 0; ki < keys.length; ++ki) {
+			const key = keys[ki];
 			const colIdx = indexes.get(key)!;
 			let value = rowObj[key];
 			let cellType = "z";
 			let dateFormat = "";
-			const ref = dense ? "" : encodeCol(originCol + colIdx) + encodeRow(originRow + rowIdx + offset);
-			const cell: any = dense ? denseRow[originCol + colIdx] : worksheet[ref];
+			const targetCol = originCol + colIdx;
+			const ref = dense ? "" : getColName(targetCol) + rowStr;
+			const cell: any = isFreshSheet ? undefined : dense ? denseRow[targetCol] : worksheet[ref];
 
 			// If the value is a pre-built cell object (non-Date object), store it directly
 			if (value && typeof value === "object" && !(value instanceof Date)) {
 				if (dense) {
-					denseRow[originCol + colIdx] = value;
+					denseRow[targetCol] = value;
 				} else {
 					worksheet[ref] = value;
 				}
@@ -406,19 +473,17 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 					cellType = "s";
 				} else if (value instanceof Date) {
 					cellType = "d";
-					if (!options.UTC) {
+					if (!useUtc) {
 						value = localToUtc(value);
 					}
-					if (!options.cellDates) {
+					if (!useCellDates) {
 						cellType = "n";
 						value = dateToSerialNumber(value);
 					}
 					// Preserve an existing date format on the cell if valid, else use option or default
 					dateFormat =
-						cell != null && cell.z && isDateFormat(String(cell.z))
-							? String(cell.z)
-							: options.dateNF || formatTable[14];
-				} else if (value === null && options.nullError) {
+						cell != null && cell.z && isDateFormat(String(cell.z)) ? String(cell.z) : defaultDateFmt;
+				} else if (value === null && useNullError) {
 					cellType = "e";
 					value = 0;
 				}
@@ -430,7 +495,7 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 						newCell.z = dateFormat;
 					}
 					if (dense) {
-						denseRow[originCol + colIdx] = newCell;
+						denseRow[targetCol] = newCell;
 					} else {
 						worksheet[ref] = newCell;
 					}
@@ -444,8 +509,8 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 					}
 				}
 			}
-		});
-	});
+		}
+	}
 
 	range.e.c = Math.max(range.e.c, originCol + headers.length - 1);
 	const encodedOriginRow = encodeRow(originRow);
