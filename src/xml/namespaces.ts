@@ -57,4 +57,5 @@ export const RELS = {
 	DRAWING: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing",
 	META: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sheetMetadata",
 	XLINK: "http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLink",
+	VBA: "http://schemas.microsoft.com/office/2006/relationships/vbaProject",
 };

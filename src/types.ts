@@ -117,6 +117,8 @@ export interface ReadOptions extends CommonOptions, WorksheetCellBudgetOptions {
 	bookDeps?: boolean;
 	/** Reserved compatibility option. A true value is unsupported and throws XlsxError ("UNSUPPORTED"). */
 	bookFiles?: boolean;
+	/** Reject workbooks containing a VBA project with XlsxError ("UNSUPPORTED"). Defaults to false. */
+	rejectVba?: boolean;
 	/** If true, only parse workbook properties (skip sheet data) */
 	bookProps?: boolean;
 	/** If true, only parse sheet names (skip sheet data) */
