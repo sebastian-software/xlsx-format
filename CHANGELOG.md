@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.5.0](https://github.com/sebastian-software/xlsx-format/compare/xlsx-format-v2.4.6...xlsx-format-v2.5.0) (2026-12-07)
+
+
+### Features
+
+* add opt-in VBA project rejection ([#158](https://github.com/sebastian-software/xlsx-format/issues/158)) ([dfb95bc](https://github.com/sebastian-software/xlsx-format/commit/dfb95bc9c2488416e58139c1b1c42f66a25d1201))
+
+
+### Bug Fixes
+
+* harden spreadsheet processing and npm publishing ([#156](https://github.com/sebastian-software/xlsx-format/issues/156)) ([8cd929e](https://github.com/sebastian-software/xlsx-format/commit/8cd929ea2cc61fcee65d7670ae6783cea78dff75))
+* preserve workbook data and cell display on export ([#157](https://github.com/sebastian-software/xlsx-format/issues/157)) ([09c38ed](https://github.com/sebastian-software/xlsx-format/commit/09c38eda1b321cd616415406da00963bb99ab70b))
+
+
+### Performance
+
+* speed up XLSX read/write 2x-4.8x and refresh docs on Ardo 6.9 ([#159](https://github.com/sebastian-software/xlsx-format/issues/159)) ([386054b](https://github.com/sebastian-software/xlsx-format/commit/386054b4955d315106a0c07d07a367a0ddf66828))
+
+
+### Documentation
+
+* migrate the site to Ardo 6.6 ([#147](https://github.com/sebastian-software/xlsx-format/issues/147)) ([23d3c97](https://github.com/sebastian-software/xlsx-format/commit/23d3c970c125d7b171935fa097998710c5f104e9))
+
 ## [2.4.6](https://github.com/sebastian-software/xlsx-format/compare/xlsx-format-v2.4.5...xlsx-format-v2.4.6) (2026-11-10)
 
 
