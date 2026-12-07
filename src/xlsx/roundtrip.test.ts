@@ -22,6 +22,21 @@ async function replaceZipPart(bytes: Uint8Array, path: string, content: string):
 }
 
 describe("XLSX roundtrip: workbook features", () => {
+	it("reads shared rich text with charset and outline run properties", async () => {
+		const workbook = createWorkbook(arrayToSheet([["Text", "Outline"]]), "S");
+		const bytes = await write(workbook, { bookSST: true });
+		const richText = await replaceZipPart(
+			bytes,
+			"xl/sharedStrings.xml",
+			'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="2" uniqueCount="2">' +
+				'<si><r><rPr><charset val="128"/><b/></rPr><t>日本語</t></r></si>' +
+				"<si><r><rPr><outline/></rPr><t>Outlined</t></r></si></sst>",
+		);
+		const parsed = await read(richText);
+		expect(parsed.Sheets.S.A1).toMatchObject({ v: "日本語" });
+		expect(parsed.Sheets.S.B1).toMatchObject({ v: "Outlined", h: expect.stringContaining("outline") });
+	});
+
 	it("hidden sheets survive roundtrip", async () => {
 		const ws1 = arrayToSheet([["Visible"]]);
 		const ws2 = arrayToSheet([["Hidden"]]);

@@ -264,9 +264,9 @@ describe("Merged Cells", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7. Hyperlinks — API only
+// 7. Hyperlinks
 // ---------------------------------------------------------------------------
-describe("Hyperlinks — API only", () => {
+describe("Hyperlinks", () => {
 	it("setCellHyperlink sets cell.l", () => {
 		const cell = { t: "s" as const, v: "click" };
 		setCellHyperlink(cell, "https://example.com", "Example");
@@ -280,14 +280,45 @@ describe("Hyperlinks — API only", () => {
 		expect(cell.l!.Target).toBe("#Sheet2!A1");
 	});
 
-	it("hyperlinks do not survive XLSX roundtrip (known limitation)", async () => {
-		const ws = createSheet();
-		ws.A1 = { t: "s", v: "link" };
-		setCellHyperlink(ws.A1, "https://example.com");
-		ws["!ref"] = "A1";
-		const wb2 = await roundtrip(createWorkbook(ws, "S"));
-		// Hyperlinks are not written by the XLSX writer
-		expect(wb2.Sheets.S.A1.l).toBeUndefined();
+	it("round-trips internal and external links and leaves removed links out of the package", async () => {
+		const ws = arrayToSheet([["Internal", "External", "Removed"]]);
+		const sheetName = "Sales & Ops";
+		const location = "'Sales & Ops'!B1";
+		const external = "https://example.com/report?a=1&b=2";
+		setCellInternalLink(ws.A1, location, 'Open "Sales"');
+		setCellHyperlink(ws.B1, external + "#totals", "Reports & totals");
+		setCellHyperlink(ws.C1, "https://example.com/removed");
+		setCellHyperlink(ws.C1);
+		ws.D2 = { t: "z" };
+		setCellInternalLink(ws.D2, location);
+
+		const bytes = await write(createWorkbook(ws, sheetName));
+		const zip = await zipRead(bytes);
+		const xml = zipReadString(zip, "xl/worksheets/sheet1.xml");
+		const rels = zipReadString(zip, "xl/worksheets/_rels/sheet1.xml.rels");
+		expect(xml).toContain('<hyperlink ref="A1" location="&apos;Sales &amp; Ops&apos;!B1"');
+		expect(xml).toContain('<hyperlink ref="B1" location="totals" r:id="rId1"');
+		expect(xml).not.toContain('<hyperlink ref="C1"');
+		expect(rels).toContain('Target="https://example.com/report?a=1&amp;b=2" TargetMode="External"');
+		expect(rels?.match(/<Relationship /g)).toHaveLength(1);
+
+		const imported = await read(bytes, { dense: true });
+		const restored = await roundtrip(imported);
+		const sheet = restored.Sheets[sheetName];
+		expect(sheet.A1.l).toStrictEqual({ Target: "#" + location, Tooltip: 'Open "Sales"' });
+		expect(sheet.B1.l).toStrictEqual({ Target: external + "#totals", Tooltip: "Reports & totals" });
+		expect(sheet.C1.l).toBeUndefined();
+		expect(sheet.D2.l).toStrictEqual({ Target: "#" + location });
+	});
+
+	it("writes internal links without creating a sheet relationships part", async () => {
+		const sheet = arrayToSheet([["Go"]]);
+		setCellInternalLink(sheet.A1, "S!A1");
+		const bytes = await write(createWorkbook(sheet, "S"));
+		const zip = await zipRead(bytes);
+		expect(zipReadString(zip, "xl/worksheets/_rels/sheet1.xml.rels")).toBeNull();
+		const restored = await read(bytes);
+		expect(restored.Sheets.S.A1.l?.Target).toBe("#S!A1");
 	});
 });
 
@@ -329,6 +360,21 @@ describe("Column/Row Properties", () => {
 		const wb2 = await roundtrip(createWorkbook(ws, "S"), undefined, { cellStyles: true });
 		expect(wb2.Sheets.S["!cols"]).toBeDefined();
 		expect(wb2.Sheets.S["!cols"]![0].width).toBeCloseTo(20, 0);
+	});
+
+	it("preserves explicit zero widths, hidden flags and the unspecified width fallback", async () => {
+		const sheet = arrayToSheet([[1, 2, 3]]);
+		sheet["!cols"] = [{}, { hidden: true }, { hidden: true }];
+		setColumnWidth(sheet, 0, 0);
+		setColumnWidth(sheet, 1, 0);
+		const workbook = await roundtrip(createWorkbook(sheet, "S"), undefined, { cellStyles: true });
+		expect(workbook.Sheets.S["!cols"]).toMatchObject([
+			{ width: 0 },
+			{ width: 0, hidden: true },
+			{ width: 9.140625, hidden: true },
+		]);
+		const restored = await roundtrip(workbook, undefined, { cellStyles: true });
+		expect(restored.Sheets.S["!cols"]).toStrictEqual(workbook.Sheets.S["!cols"]);
 	});
 
 	it("hidden column roundtrips with cellStyles", async () => {

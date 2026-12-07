@@ -26,6 +26,30 @@ describe("json.ts — sheetToJson edge cases", () => {
 		expect(rows[0]).toStrictEqual(expect.objectContaining({ Col1: 10, Col2: 20 }));
 	});
 
+	it("serializes a worksheet column named __rowNum__ in either object header mode", () => {
+		const inferred = arrayToSheet([
+			["__rowNum__", "Name"],
+			[42, "North"],
+		]);
+		const explicit = arrayToSheet([[42, "North"]]);
+		const expected = '[{"__rowNum__":42,"Name":"North"}]';
+		expect(JSON.stringify(sheetToJson(inferred))).toBe(expected);
+		expect(JSON.stringify(sheetToJson(explicit, { header: ["__rowNum__", "Name"] }))).toBe(expected);
+	});
+
+	it("keeps the source row index as non-enumerable metadata on ordinary rows", () => {
+		const sheet = arrayToSheet([["Name"], ["North"]]);
+		const [row] = sheetToJson(sheet);
+		expect(Object.getOwnPropertyDescriptor(row, "__rowNum__")).toMatchObject({ value: 1, enumerable: false });
+		expect(JSON.stringify(row)).toBe('{"Name":"North"}');
+	});
+
+	it("uses cached display text for ordinary formatted JSON output", () => {
+		const sheet = arrayToSheet([["Code"], [10]]);
+		sheet.A2.w = "010";
+		expect(sheetToJson(sheet, { raw: false })).toStrictEqual([{ Code: "010" }]);
+	});
+
 	it("should deduplicate repeated headers", () => {
 		const ws: any = {
 			"!ref": "A1:C2",

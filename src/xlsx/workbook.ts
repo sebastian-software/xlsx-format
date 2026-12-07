@@ -222,10 +222,11 @@ export function validateWorkbookNames(sheetNames: string[], _sheetEntries?: any[
 	const seen = new Set<string>();
 	for (const name of sheetNames) {
 		validateSheetName(name);
-		if (seen.has(name)) {
+		const key = name.toLowerCase();
+		if (seen.has(key)) {
 			throw new XlsxError("DUPLICATE", "Duplicate Sheet Name: " + name);
 		}
-		seen.add(name);
+		seen.add(key);
 	}
 }
 

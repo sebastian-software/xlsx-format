@@ -164,6 +164,8 @@ const sheet3 = csvToSheet("Name,Age\nAlice,30");
 const sheet4 = htmlToSheet("<table><tr><td>Name</td></tr></table>");
 ```
 
+JSON object rows expose the zero-based source row index as a non-enumerable `__rowNum__` property. If a column named `__rowNum__` supplies a value, that value appears in the serialized row under its original column name.
+
 ## Workbook Helpers
 
 ```typescript

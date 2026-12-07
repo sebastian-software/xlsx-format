@@ -45,16 +45,6 @@ function buildJsonRow(
 	// header===1 means output as arrays (numeric indices), otherwise as objects
 	const row: any = header === 1 ? [] : {};
 
-	// Attach a non-enumerable __rowNum__ property for object rows so callers
-	// can identify the source row without it polluting serialisation
-	if (header !== 1) {
-		try {
-			Object.defineProperty(row, "__rowNum__", { value: rowIndex, enumerable: false });
-		} catch {
-			row.__rowNum__ = rowIndex;
-		}
-	}
-
 	for (let colIdx = range.s.c; colIdx <= range.e.c; ++colIdx) {
 		const val = getCell(sheet, rowIndex, colIdx);
 		if (val == null || val.t === undefined) {
@@ -131,13 +121,19 @@ function buildJsonRow(
 				setRowValue(
 					row,
 					headers[colIdx],
-					useDateOutput || !useRaw ? formatCellForOutput(val, cellValue, options) : cellValue,
+					useDateOutput || !useRaw
+						? formatCellForOutput(val, useDateOutput ? cellValue : undefined, options)
+						: cellValue,
 				);
 			}
 			if (cellValue != null) {
 				isempty = false;
 			}
 		}
+	}
+	// A worksheet column can use the same name as the source-row metadata.
+	if (header !== 1 && !Object.hasOwn(row, "__rowNum__")) {
+		Object.defineProperty(row, "__rowNum__", { value: rowIndex, enumerable: false });
 	}
 	return { row, isempty };
 }
@@ -148,6 +144,8 @@ function buildJsonRow(
  * The first row is used as header keys by default. Supports multiple header
  * modes (raw arrays, column-letter keys, custom headers), range overrides,
  * hidden row/column skipping, blank-row handling, and date conversion.
+ * Object rows expose the zero-based source row as non-enumerable `__rowNum__`
+ * metadata unless a worksheet column supplies that property.
  *
  * @param sheet - The worksheet to convert
  * @param opts - Optional conversion options (header, range, raw, rawNumbers, defval, blankrows, skipHidden, dateNF, UTC)

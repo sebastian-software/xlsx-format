@@ -17,10 +17,27 @@ describe("api/format", () => {
 		expect(result).toBe("#DIV/0!");
 	});
 
-	it("formatCell should format with explicit value", () => {
-		const cell: any = { t: "n", v: 0 };
-		const result = formatCell(cell, 42);
-		expect(result).toBeDefined();
+	it("formats override values without reading or changing the stored display text", () => {
+		const overrideFirst = { t: "n" as const, v: 10, z: "0.00" };
+		expect(formatCell(overrideFirst, 20)).toBe("20.00");
+		expect(overrideFirst).not.toHaveProperty("w");
+		expect(formatCell(overrideFirst)).toBe("10.00");
+		expect(overrideFirst).toHaveProperty("w", "10.00");
+
+		const ordinaryFirst = { t: "n" as const, v: 10 };
+		expect(formatCell(ordinaryFirst)).toBe("10");
+		expect(formatCell(ordinaryFirst, 20)).toBe("20");
+		expect(formatCell(ordinaryFirst, 0)).toBe("0");
+		expect(formatCell(ordinaryFirst)).toBe("10");
+		expect(ordinaryFirst).toHaveProperty("w", "10");
+	});
+
+	it("applies a date format to an override without changing the cell format", () => {
+		const cell = { t: "d" as const, v: new Date("2024-01-15T00:00:00Z") };
+		const override = new Date("2025-02-01T00:00:00Z");
+		expect(formatCell(cell, override, { dateNF: "yyyy-mm-dd", UTC: true })).toBe("2025-02-01");
+		expect(cell).not.toHaveProperty("z");
+		expect(cell).not.toHaveProperty("w");
 	});
 
 	it("formats integer cells consistently in public CSV and HTML output", () => {

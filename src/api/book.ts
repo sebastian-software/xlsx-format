@@ -42,11 +42,12 @@ export function createWorkbook(ws?: WorkSheet, wsname?: string): WorkBook {
  * @returns The final sheet name that was used
  */
 export function appendSheet(wb: WorkBook, ws: WorkSheet, name?: string, roll?: boolean): string {
+	const names = new Set(wb.SheetNames.map((sheetName) => sheetName.toLowerCase()));
 	let i = 1;
 	if (!name) {
 		// Auto-generate "Sheet1", "Sheet2", ... until a unique name is found
 		for (; i <= 0xffff; ++i, name = undefined) {
-			if (wb.SheetNames.indexOf((name = "Sheet" + i)) === -1) {
+			if (!names.has((name = "Sheet" + i).toLowerCase())) {
 				break;
 			}
 		}
@@ -55,18 +56,18 @@ export function appendSheet(wb: WorkBook, ws: WorkSheet, name?: string, roll?: b
 		throw new XlsxError("LIMIT_EXCEEDED", "Too many worksheets");
 	}
 	// When rolling, strip any trailing digits and increment to find a unique name
-	if (roll && wb.SheetNames.indexOf(name) >= 0 && name.length < 32) {
+	if (roll && names.has(name.toLowerCase()) && name.length < 32) {
 		const m = name.match(/\d+$/);
 		i = (m && +m[0]) || 0;
 		const root = (m && name.slice(0, m.index)) || name;
 		for (++i; i <= 0xffff; ++i) {
-			if (wb.SheetNames.indexOf((name = root + i)) === -1) {
+			if (!names.has((name = root + i).toLowerCase())) {
 				break;
 			}
 		}
 	}
 	validateSheetName(name);
-	if (wb.SheetNames.indexOf(name) >= 0) {
+	if (names.has(name.toLowerCase())) {
 		throw new XlsxError("DUPLICATE", "Worksheet with name |" + name + "| already exists!");
 	}
 
