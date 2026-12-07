@@ -1,3 +1,10 @@
+import { worksheetCells } from "../utils/cell.js";
+import {
+	DEFAULT_MAX_EXPORT_CELLS,
+	DEFAULT_MAX_WORKBOOK_CELLS,
+	WorksheetCellBudget,
+} from "../utils/worksheet-budget.js";
+import { elementText, firstElement, scanElements, scanTags } from "../xml/scan.js";
 import type {
 	WorkBook,
 	WorkSheet,
@@ -11,11 +18,11 @@ import type {
 	CellAlignment,
 } from "../types.js";
 import { XlsxError } from "../errors.js";
-import { parseXmlTag, XML_TAG_REGEX, XML_HEADER } from "../xml/parser.js";
+import { parseXmlTag, XML_HEADER } from "../xml/parser.js";
 import { escapeXml, unescapeXml } from "../xml/escape.js";
 import { writeXmlElement } from "../xml/writer.js";
 import { XMLNS_main } from "../xml/namespaces.js";
-import { formatTable, loadFormat } from "../ssf/table.js";
+import { assertNumberFormatLength, builtinFormatTable, workbookNumberFormat } from "../ssf/table.js";
 
 /** Parsed style information from styles.xml */
 export interface StylesData {
@@ -233,66 +240,9 @@ function getOrAdd<T>(items: T[], seen: Map<string, number>, value: T): number {
 	return id;
 }
 
-function getBuiltinNumFmtId(format: string): number | undefined {
-	for (const key of Object.keys(formatTable)) {
-		if (formatTable[+key] === format) {
-			return +key;
-		}
-	}
-	return undefined;
-}
-
-function getNumFmtId(
-	numFmt: string | number | undefined,
-	customNumFmts: Map<string, number>,
-	numFmts: Map<number, string>,
-): number {
-	if (numFmt == null) {
-		return 0;
-	}
-	if (typeof numFmt === "number") {
-		return numFmt;
-	}
-	const builtin = getBuiltinNumFmtId(numFmt);
-	if (builtin != null) {
-		return builtin;
-	}
-	const existing = customNumFmts.get(numFmt);
-	if (existing != null) {
-		return existing;
-	}
-	let id = 164;
-	while (numFmts.has(id) || formatTable[id]) {
-		id++;
-	}
-	customNumFmts.set(numFmt, id);
-	numFmts.set(id, numFmt);
-	return id;
-}
-
-function eachWorksheetCell(ws: WorkSheet, callback: (cell: CellObject) => void): void {
-	if (ws["!data"]) {
-		for (const row of ws["!data"]) {
-			if (!row) {
-				continue;
-			}
-			for (const cell of row) {
-				if (cell) {
-					callback(cell);
-				}
-			}
-		}
-		return;
-	}
-	for (const key of Object.keys(ws)) {
-		if (key.charAt(0) === "!") {
-			continue;
-		}
-		const cell = ws[key] as CellObject | undefined;
-		if (cell) {
-			callback(cell);
-		}
-	}
+const builtinNumFmtIds = new Map<string, number>();
+for (const [id, format] of Object.entries(builtinFormatTable)) {
+	if (!builtinNumFmtIds.has(format)) builtinNumFmtIds.set(format, Number(id));
 }
 
 export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
@@ -314,20 +264,44 @@ export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
 	const xfIds = new Map<string, number>([[styleKey(registry.cellXfs[0]), 0]]);
 	const customNumFmts = new Map<string, number>();
 
+	let nextNumFmtId = 164;
+	const workbookBudget = new WorksheetCellBudget(
+		opts?.maxWorkbookCells,
+		DEFAULT_MAX_WORKBOOK_CELLS,
+		"maxWorkbookCells",
+	);
+	const getNumFmtId = (format: string | number | undefined): number => {
+		if (format == null) return 0;
+		if (typeof format === "number") return format;
+		assertNumberFormatLength(format);
+		const known = builtinNumFmtIds.get(format) ?? customNumFmts.get(format);
+		if (known !== undefined) return known;
+		while (builtinFormatTable[nextNumFmtId]) ++nextNumFmtId;
+		const id = nextNumFmtId++;
+		customNumFmts.set(format, id);
+		registry.numFmts.set(id, format);
+		return id;
+	};
+
 	for (const sheetName of wb.SheetNames) {
 		const ws = wb.Sheets[sheetName];
 		if (!ws) {
 			continue;
 		}
-		eachWorksheetCell(ws, (cell) => {
+		const sheetBudget = new WorksheetCellBudget(
+			opts?.maxWorksheetCells,
+			DEFAULT_MAX_EXPORT_CELLS,
+			"maxWorksheetCells",
+			workbookBudget,
+		);
+		for (const { cell } of worksheetCells(ws)) {
+			sheetBudget.charge("worksheet style cell", 1);
 			const normalized = normalizeCellStyle(cell, opts);
-			if (!normalized) {
-				return;
-			}
+			if (!normalized) continue;
 			const fontId = normalized.font ? getOrAdd(registry.fonts, fontIds, normalized.font) : 0;
 			const fillId = normalized.fill ? getOrAdd(registry.fills, fillIds, normalized.fill) : 0;
 			const borderId = normalized.border ? getOrAdd(registry.borders, borderIds, normalized.border) : 0;
-			const numFmtId = getNumFmtId(normalized.numFmt, customNumFmts, registry.numFmts);
+			const numFmtId = getNumFmtId(normalized.numFmt);
 			const xf: StyleXf = { numFmtId, fontId, fillId, borderId };
 			if (numFmtId !== 0) {
 				xf.applyNumberFormat = true;
@@ -350,7 +324,7 @@ export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
 			if (styleId !== 0) {
 				registry.hasStyles = true;
 			}
-		});
+		}
 	}
 	return registry;
 }
@@ -360,30 +334,16 @@ export function getCellStyleIndex(opts: any, cell: CellObject): number | undefin
 }
 
 /**
- * Parse <numFmts> section, registering custom number formats into the styles object
- * and the global SSF format table.
+ * Parse workbook-local number format definitions.
  */
-function parseNumberFormats(t: string, styles: StylesData, _opts: any): void {
-	const matches = t.match(XML_TAG_REGEX);
-	if (!matches) {
-		return;
-	}
-	for (let i = 0; i < matches.length; ++i) {
-		const parsedTag = parseXmlTag(matches[i]);
-		switch (stripTagNamespace(parsedTag[0])) {
-			case "<numFmt": {
-				const formatCode = unescapeXml(parsedTag.formatCode);
-				const fmtId = parseInt(parsedTag.numFmtId, 10);
-				styles.NumberFmt[fmtId] = formatCode;
-				if (fmtId > 0) {
-					if (fmtId > 0x188) {
-						// Format IDs above 0x188 (392) are beyond the standard reserved range
-					}
-					loadFormat(formatCode, fmtId);
-				}
-				break;
-			}
-		}
+function parseNumberFormats(data: string, styles: StylesData, opts: any): void {
+	for (const tag of scanTags(data)) {
+		if (tag.name !== "numFmt" || tag.closing) continue;
+		const attrs = parseXmlTag(data.slice(tag.start, tag.end), undefined, undefined, opts);
+		if (attrs.formatCode == null || !/^\d{1,10}$/.test(attrs.numFmtId ?? "")) continue;
+		const format = unescapeXml(attrs.formatCode);
+		assertNumberFormatLength(format);
+		styles.NumberFmt[Number(attrs.numFmtId)] = format;
 	}
 }
 
@@ -395,30 +355,27 @@ function parseColor(tag: Record<string, any>): StyleColor | undefined {
 }
 
 function parseFonts(t: string, styles: StylesData): void {
-	const fonts = t.match(/<(?:\w+:)?font\b[^>]*>[\s\S]*?<\/(?:\w+:)?font>|<(?:\w+:)?font\b[^>]*\/>/g);
-	if (!fonts) {
-		return;
-	}
-	for (const fontXml of fonts) {
+	for (const { start, end } of scanElements(t, "font")) {
+		const fontXml = t.slice(start, end);
 		const font: CellFont = {};
-		const name = fontXml.match(/<(?:\w+:)?name\b[^>]*\/>/);
+		const name = fontXml.match(/<(?:\w+:)?name\b[^<>]*\/>/);
 		if (name) {
 			const tag = parseXmlTag(name[0]);
 			if (tag.val) {
 				font.name = tag.val;
 			}
 		}
-		const size = fontXml.match(/<(?:\w+:)?sz\b[^>]*\/>/);
+		const size = fontXml.match(/<(?:\w+:)?sz\b[^<>]*\/>/);
 		if (size) {
 			const tag = parseXmlTag(size[0]);
 			if (tag.val) {
 				font.size = parseFloat(tag.val);
 			}
 		}
-		if (/<(?:\w+:)?b\b[^>]*\/>/.test(fontXml)) {
+		if (/<(?:\w+:)?b\b[^<>]*\/>/.test(fontXml)) {
 			font.bold = true;
 		}
-		const color = fontXml.match(/<(?:\w+:)?color\b[^>]*\/>/);
+		const color = fontXml.match(/<(?:\w+:)?color\b[^<>]*\/>/);
 		if (color) {
 			const parsed = parseColor(parseXmlTag(color[0]));
 			if (parsed) {
@@ -430,18 +387,15 @@ function parseFonts(t: string, styles: StylesData): void {
 }
 
 function parseFills(t: string, styles: StylesData): void {
-	const fills = t.match(/<(?:\w+:)?fill\b[^>]*>[\s\S]*?<\/(?:\w+:)?fill>|<(?:\w+:)?fill\b[^>]*\/>/g);
-	if (!fills) {
-		return;
-	}
-	for (const fillXml of fills) {
-		const pattern = fillXml.match(/<(?:\w+:)?patternFill\b[^>]*>/);
+	for (const { start, end } of scanElements(t, "fill")) {
+		const fillXml = t.slice(start, end);
+		const pattern = fillXml.match(/<(?:\w+:)?patternFill\b[^<>]*>/);
 		const fill: CellFill = {};
 		if (pattern) {
 			const patternTag = parseXmlTag(pattern[0]);
 			if (patternTag.patternType === "solid") {
 				fill.patternType = "solid";
-				const fg = fillXml.match(/<(?:\w+:)?fgColor\b[^>]*\/>/);
+				const fg = fillXml.match(/<(?:\w+:)?fgColor\b[^<>]*\/>/);
 				if (fg) {
 					const parsed = parseColor(parseXmlTag(fg[0]));
 					if (parsed) {
@@ -455,31 +409,20 @@ function parseFills(t: string, styles: StylesData): void {
 }
 
 function parseBorderSide(borderXml: string, side: "top" | "right" | "bottom" | "left"): CellBorderSide | undefined {
-	const match = borderXml.match(
-		new RegExp("<(?:\\w+:)?" + side + "\\b[^>]*(?:/>|>[\\s\\S]*?</(?:\\w+:)?" + side + ">)"),
-	);
-	if (!match) {
-		return undefined;
-	}
-	const open = match[0].match(/<[^>]*>/);
-	if (!open) {
-		return undefined;
-	}
-	const tag = parseXmlTag(open[0]);
+	const match = firstElement(borderXml, side);
+	if (!match) return undefined;
+	const tag = parseXmlTag(borderXml.slice(match.start, match.contentStart));
 	if (tag.style !== "thin" && tag.style !== "medium") {
 		return undefined;
 	}
-	const color = match[0].match(/<(?:\w+:)?color\b[^>]*\/>/);
+	const color = borderXml.slice(match.contentStart, match.contentEnd).match(/<(?:\w+:)?color\b[^<>]*\/>/);
 	const parsedColor = color ? parseColor(parseXmlTag(color[0])) : undefined;
 	return parsedColor ? { style: tag.style, color: parsedColor } : { style: tag.style };
 }
 
 function parseBorders(t: string, styles: StylesData): void {
-	const borders = t.match(/<(?:\w+:)?border\b[^>]*>[\s\S]*?<\/(?:\w+:)?border>|<(?:\w+:)?border\b[^>]*\/>/g);
-	if (!borders) {
-		return;
-	}
-	for (const borderXml of borders) {
+	for (const { start, end } of scanElements(t, "border")) {
+		const borderXml = t.slice(start, end);
 		const border: CellBorder = {};
 		for (const side of ["top", "right", "bottom", "left"] as const) {
 			const parsed = parseBorderSide(borderXml, side);
@@ -496,15 +439,16 @@ function parseBorders(t: string, styles: StylesData): void {
  * to number format, font, fill, and border IDs.
  */
 function parseCellFormats(t: string, styles: StylesData): void {
-	const matches = t.match(XML_TAG_REGEX);
-	if (!matches) {
-		return;
-	}
 	let xf: CellXfEntry | null = null;
-	for (let i = 0; i < matches.length; ++i) {
-		const parsedTag = parseXmlTag(matches[i]);
-		switch (stripTagNamespace(parsedTag[0])) {
-			case "<xf":
+	for (const tag of scanTags(t)) {
+		if (tag.closing) {
+			if (tag.name === "xf") xf = null;
+			continue;
+		}
+		if (tag.name !== "xf" && tag.name !== "alignment") continue;
+		const parsedTag = parseXmlTag(t.slice(tag.start, tag.end));
+		switch (tag.name) {
+			case "xf":
 				xf = {
 					numFmtId: parseInt(parsedTag.numFmtId, 10) || 0,
 					fontId: parseInt(parsedTag.fontId, 10) || 0,
@@ -528,8 +472,9 @@ function parseCellFormats(t: string, styles: StylesData): void {
 					xf.applyAlignment = parsedTag.applyAlignment === "1";
 				}
 				styles.CellXf.push(xf);
+				if (tag.selfClosing) xf = null;
 				break;
-			case "<alignment":
+			case "alignment":
 				if (xf) {
 					const alignment: CellAlignment = {};
 					if (
@@ -580,14 +525,9 @@ export function getStyleFromXf(styles: StylesData, styleIndex: number): CellStyl
 		style.alignment = xf.alignment;
 	}
 	if (xf.numFmtId) {
-		style.numFmt = styles.NumberFmt[xf.numFmtId] || formatTable[xf.numFmtId] || xf.numFmtId;
+		style.numFmt = workbookNumberFormat(xf.numFmtId, styles.NumberFmt);
 	}
 	return Object.keys(style).length > 0 ? style : undefined;
-}
-
-/** Strip XML namespace prefix from a tag name (e.g. "<x:numFmt" -> "<numFmt") */
-function stripTagNamespace(tag: string): string {
-	return tag.replace(/<\w+:/, "<");
 }
 
 /**
@@ -615,30 +555,30 @@ export function parseStylesXml(data: string, _themes?: any, opts?: any): StylesD
 	}
 
 	/* numFmts - custom number format definitions */
-	const numFmts = data.match(/<(?:\w+:)?numFmts[^>]*>([\s\S]*?)<\/(?:\w+:)?numFmts>/);
+	const numFmts = elementText(data, "numFmts");
 	if (numFmts) {
-		parseNumberFormats(numFmts[1], styles, opts);
+		parseNumberFormats(numFmts, styles, opts);
 	}
 
-	const fonts = data.match(/<(?:\w+:)?fonts[^>]*>([\s\S]*?)<\/(?:\w+:)?fonts>/);
+	const fonts = elementText(data, "fonts");
 	if (fonts) {
-		parseFonts(fonts[1], styles);
+		parseFonts(fonts, styles);
 	}
 
-	const fills = data.match(/<(?:\w+:)?fills[^>]*>([\s\S]*?)<\/(?:\w+:)?fills>/);
+	const fills = elementText(data, "fills");
 	if (fills) {
-		parseFills(fills[1], styles);
+		parseFills(fills, styles);
 	}
 
-	const borders = data.match(/<(?:\w+:)?borders[^>]*>([\s\S]*?)<\/(?:\w+:)?borders>/);
+	const borders = elementText(data, "borders");
 	if (borders) {
-		parseBorders(borders[1], styles);
+		parseBorders(borders, styles);
 	}
 
 	/* cellXfs - cell format entries (style index -> format/font/fill/border IDs) */
-	const cellXfs = data.match(/<(?:\w+:)?cellXfs[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/);
+	const cellXfs = elementText(data, "cellXfs");
 	if (cellXfs) {
-		parseCellFormats(cellXfs[1], styles);
+		parseCellFormats(cellXfs, styles);
 	}
 
 	return styles;

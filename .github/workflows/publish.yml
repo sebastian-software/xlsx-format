@@ -5,18 +5,19 @@ on:
         branches: [main]
 
 permissions:
-    contents: write
-    pull-requests: write
-    id-token: write
+    contents: read
 
 jobs:
     release-please:
         name: Release Please
         runs-on: ubuntu-latest
+        permissions:
+            contents: write
+            pull-requests: write
         outputs:
             release_created: ${{ steps.release.outputs.release_created }}
         steps:
-            - uses: googleapis/release-please-action@v5
+            - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
               id: release
 
     publish:
@@ -29,14 +30,16 @@ jobs:
             contents: read
             id-token: write
         steps:
-            - uses: actions/checkout@v7
-            - uses: pnpm/action-setup@v6
-            - uses: actions/setup-node@v7
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+              with:
+                  cache: false
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
               with:
                   node-version: 24
-                  cache: pnpm
+                  package-manager-cache: false
                   registry-url: https://registry.npmjs.org
-            - run: pnpm install --frozen-lockfile
+            - run: pnpm install --frozen-lockfile --store-dir "$RUNNER_TEMP/publish-pnpm-store"
             - run: pnpm run build
             - run: pnpm publish --provenance --access public --no-git-checks
               env:

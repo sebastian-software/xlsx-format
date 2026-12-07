@@ -1,5 +1,5 @@
 import { XML_HEADER, parseXmlTag, parseXmlBoolean, stripNamespace } from "../xml/parser.js";
-import { unescapeXml, escapeXml } from "../xml/escape.js";
+import { unescapeXml } from "../xml/escape.js";
 import { writeXmlElement, writeVariantType } from "../xml/writer.js";
 import { XMLNS } from "../xml/namespaces.js";
 
@@ -116,7 +116,7 @@ export function writeCustomProperties(cp: Record<string, any> | undefined): stri
 			writeXmlElement("property", writeVariantType(cp[propName], true), {
 				fmtid: "{D5CDD505-2E9C-101B-9397-08002B2CF9AE}", // Standard GUID for custom property sets
 				pid: String(pid),
-				name: escapeXml(propName),
+				name: propName,
 			}),
 		);
 	}

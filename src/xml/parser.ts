@@ -5,19 +5,8 @@ import { assertXmlCountWithinLimit, DEFAULT_MAX_XML_ATTRIBUTES_PER_TAG, xmlOptio
 // name, then handles double-quoted, single-quoted, or unquoted values.
 const attregexg = /\s([^"\s?>/=]+)\s*=\s*("([^"]*)"|'([^']*)'|([^'">\s]+))/g;
 
-// Strict XML tag regex: matches well-formed tags with optional attributes
-const tagregex1 = /<[/?]?[\w:-]+(?:\s+[^"\s?<>/]+\s*=\s*(?:"[^"]*"|'[^']*'|[^'"<>\s=]+))*\s*[/?]?>/g;
-// Lenient fallback: matches anything between < and >
-const tagregex2 = /<[^<>]*>/g;
-
 /** Standard XML declaration header with UTF-8 encoding and Windows line ending */
 export const XML_HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n';
-
-/**
- * The regex used to tokenize XML tags throughout the codebase.
- * Uses the strict pattern if it can match the XML header, otherwise falls back to the lenient one.
- */
-export const XML_TAG_REGEX: RegExp = XML_HEADER.match(tagregex1) ? tagregex1 : tagregex2;
 
 // Matches namespace-prefixed opening or closing tags like <ns:tag or </ns:tag
 const nsregex2 = /<(\/?)\w+:/;
@@ -40,11 +29,10 @@ export function parseXmlTag(
 ): Record<string, any> {
 	const attrs: Record<string, any> = {};
 	let scanPos = 0;
-	let charCode = 0;
 	// Scan forward to find the end of the tag name (terminated by space, LF, or CR)
 	for (; scanPos !== tag.length; ++scanPos) {
-		if ((charCode = tag.charCodeAt(scanPos)) === 32 || charCode === 10 || charCode === 13) {
-			break; // 32=space, 10=LF, 13=CR
+		if (/\s/.test(tag[scanPos])) {
+			break;
 		}
 	}
 	if (!skip_root) {
@@ -63,23 +51,9 @@ export function parseXmlTag(
 	let attrCount = 0;
 	while ((attrMatch = attregexg.exec(tag))) {
 		assertXmlCountWithinLimit("XML attribute", ++attrCount, maxXmlAttributesPerTag);
-		// Strip the leading whitespace character captured by the regex
-		const attrStr = attrMatch[0].slice(1);
-		let eqPos = 0;
-		// Find the '=' separator (charCode 61)
-		for (eqPos = 0; eqPos < attrStr.length; ++eqPos) {
-			if (attrStr.charCodeAt(eqPos) === 61) {
-				break;
-			}
-		}
-		let attrName = attrStr.slice(0, eqPos).trim();
-		// Skip any spaces between '=' and the value
-		while (attrStr.charCodeAt(eqPos + 1) === 32) {
-			++eqPos;
-		}
-		// Detect and skip surrounding quotes (charCode 34=" or 39=')
-		const quoteOffset = (scanPos = attrStr.charCodeAt(eqPos + 1)) === 34 || scanPos === 39 ? 1 : 0;
-		const attrValue = attrStr.slice(eqPos + 1 + quoteOffset, attrStr.length - quoteOffset);
+		let attrName = attrMatch[1];
+		const attrValue = attrMatch[3] ?? attrMatch[4] ?? attrMatch[5];
+		if (attrName === "__proto__") continue;
 
 		// Check for namespace prefix by finding ':' (charCode 58)
 		let colonPos = 0;

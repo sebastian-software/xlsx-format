@@ -4,7 +4,6 @@ import { zipWrite } from "./zip/index.js";
 import { writeZipXlsx } from "./xlsx/write-zip.js";
 import { validateWorkbook } from "./xlsx/workbook.js";
 import { base64encode } from "./utils/base64.js";
-import { resetFormatTable } from "./ssf/table.js";
 import { sheetToCsv, sheetToTxt } from "./api/csv.js";
 import { sheetToHtml } from "./api/html.js";
 
@@ -92,7 +91,6 @@ export async function write(wb: WorkBook, opts?: WriteOptions): Promise<WriteRes
 		throw new XlsxError("UNSUPPORTED", "Password-protected workbooks are not supported");
 	}
 	rejectUnsupportedWriteOptions(wb, options);
-	resetFormatTable();
 	if (!opts || !(opts as any).unsafe) {
 		validateWorkbook(wb);
 	}

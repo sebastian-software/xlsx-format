@@ -21,7 +21,7 @@
 
 import { XlsxError } from "../errors.js";
 import { dateToSerialNumber } from "../utils/date.js";
-import { formatTable, DEFAULT_FORMAT_MAP, DEFAULT_FORMAT_STRINGS } from "./table.js";
+import { assertNumberFormatLength, formatTable, DEFAULT_FORMAT_MAP, DEFAULT_FORMAT_STRINGS } from "./table.js";
 
 /** Reverse a string character-by-character */
 const reverseString = (x: string): string => x.split("").reverse().join("");
@@ -488,37 +488,30 @@ function write_num_cm(type: string, fmt: string, val: number): string {
 /** Format a number in scientific/engineering notation (E+00 format) */
 function write_num_exp(fmt: string, val: number): string {
 	let o: string;
-	const idx = fmt.indexOf("E") - fmt.indexOf(".") - 1;
-	if (fmt.match(/^#+0.0E\+0$/)) {
-		if (val === 0) {
-			return "0.0E+0";
+	const dot = fmt.indexOf(".");
+	const idx = dot === -1 ? 0 : fmt.indexOf("E") - dot - 1;
+	if (/^#+0\.0E\+0$/.test(fmt)) {
+		if (val === 0) return "0.0E+0";
+		const abs = Math.abs(val);
+		const exponent = Number(abs.toExponential().split("e")[1]);
+		let engineeringExponent = Math.floor(exponent / dot) * dot;
+		let integerDigits = exponent - engineeringExponent + 1;
+		const [mantissa, roundedExp] = abs.toExponential(Math.min(integerDigits, 100)).split("e");
+		if (Number(roundedExp) >= engineeringExponent + dot) {
+			engineeringExponent += dot;
+			integerDigits = 1;
+		} else {
+			integerDigits = Number(roundedExp) - engineeringExponent + 1;
 		}
-		if (val < 0) {
-			return "-" + write_num_exp(fmt, -val);
-		}
-		const period = fmt.indexOf(".");
-		const ee =
-			Math.floor(Math.log(val) * Math.LOG10E) % period < 0
-				? (Math.floor(Math.log(val) * Math.LOG10E) % period) + period
-				: Math.floor(Math.log(val) * Math.LOG10E) % period;
-		o = (val / Math.pow(10, ee)).toPrecision(idx + 1 + ((period + ee) % period));
-		if (o.indexOf("e") === -1) {
-			const fakee = Math.floor(Math.log(val) * Math.LOG10E);
-			if (o.indexOf(".") === -1) {
-				o = o.charAt(0) + "." + o.substring(1) + "E+" + (fakee - o.length + ee);
-			} else {
-				o += "E+" + (fakee - ee);
-			}
-			while (o.substring(0, 2) === "0.") {
-				o = o.charAt(0) + o.substring(2, period) + "." + o.substring(2 + period);
-				o = o.replace(/^0+([1-9])/, "$1").replace(/^0+\./, "0.");
-			}
-			o = o.replace(/\+-/, "-");
-		}
-		o = o.replace(
-			/^([+-]?)(\d*)\.(\d*)[Ee]/,
-			($$, $1, $2, $3) => $1 + $2 + $3.substring(0, (period + ee) % period) + "." + $3.substring(ee) + "E",
-		);
+		const digits = mantissa.replace(".", "").padEnd(integerDigits + 1, "0");
+		o =
+			(val < 0 ? "-" : "") +
+			digits.slice(0, integerDigits) +
+			"." +
+			digits[integerDigits] +
+			"E" +
+			(engineeringExponent >= 0 ? "+" : "") +
+			engineeringExponent;
 	} else {
 		o = val.toExponential(idx);
 	}
@@ -1084,6 +1077,7 @@ function classifyDateTimeTokens(hasDate: boolean, hasTime: boolean, hasMonth: bo
  * @returns a classification of the date/time tokens in the format
  */
 export function getDateTimeFormatKind(fmt: string): DateTimeFormatKind {
+	assertNumberFormatLength(fmt);
 	let i = 0;
 	let c = "";
 	let o = "";
@@ -2019,6 +2013,7 @@ export function formatNumber(fmt: string | number, value: any, options?: any): s
 			}
 			break;
 	}
+	assertNumberFormatLength(sfmt);
 	if (isGeneralFormat(sfmt, 0)) {
 		return SSF_general(value, options);
 	}

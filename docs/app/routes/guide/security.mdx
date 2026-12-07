@@ -45,7 +45,10 @@ The default ZIP and XML limits are intentionally high enough for ordinary workbo
 
 `maxWorksheetRows` limits row elements or text records scanned; it does not reject a valid cell solely because its row number is high. `sheetRows` is the separate position-based preview limit. `maxWorksheetCells` is a cumulative per-sheet work budget: it counts explicit cells and work generated from column definitions, hyperlink ranges, and HTML spans. XLSX and text imports default to 10,000,000 cell work units.
 
-Worksheet exporters, including CSV, JSON, HTML, formula lists, and XLSX writing, clamp oversized declared ranges to occupied cells and then enforce a 1,000,000-position default. XLSX writing also charges row and column metadata entries, and HTML writing charges merged-range metadata entries. Pass `maxWorksheetCells` to an exporter or `write()` when a trusted worksheet intentionally requires a larger range. An occupied cell beyond the configured budget causes `LIMIT_EXCEEDED`; it is never silently discarded.
+CSV, TSV, JSON, HTML, and formula-list exports default to 1,000,000 worksheet positions. XLSX writing counts populated cells and row, column, and merge metadata. Use `maxWorksheetCells` to adjust the per-sheet budget.
+
+For XLSX imports and exports, `maxWorkbookCells` also limits work across the workbook and defaults to 10,000,000. XLSX imports limit generated and referenced worksheet text with `maxWorkbookTextChars`. CSV, TSV, HTML, formula-list, and XLSX exports use `maxOutputChars` to limit generated text. In JSON exports this option applies to header keys. Both text limits default to 64 Mi UTF-16 code units. Number formats are limited to 255 characters, and XLSX formula input is limited to 8,192 characters.
+
 
 ## Password-protected workbooks
 

@@ -1,3 +1,9 @@
+import {
+	DEFAULT_MAX_IMPORT_CELLS,
+	DEFAULT_MAX_TEXT_CHARS,
+	DEFAULT_MAX_WORKBOOK_CELLS,
+	WorksheetCellBudget,
+} from "../utils/worksheet-budget.js";
 import type { WorkBook, WorkSheet, ReadOptions } from "../types.js";
 import type { ZipArchive } from "../zip/index.js";
 import type { ContentTypes } from "../opc/content-types.js";
@@ -7,7 +13,7 @@ import type { StylesData } from "./styles.js";
 import type { ThemeData } from "./theme.js";
 import type { WorkbookFile, SheetEntry } from "./workbook.js";
 import { XlsxError } from "../errors.js";
-import { zipReadString, zipHas } from "../zip/index.js";
+import { resolveZipPath, zipReadString, zipHas } from "../zip/index.js";
 import { parseContentTypes } from "../opc/content-types.js";
 import { parseRelationships } from "../opc/relationships.js";
 import { parseCoreProperties } from "../opc/core-properties.js";
@@ -22,7 +28,6 @@ import { parseCommentsXml, parseTcmntXml, parsePeopleXml, insertCommentsIntoShee
 import { parseVml } from "./vml.js";
 import { parseMetadataXml } from "./metadata.js";
 import { parseCalcChainXml } from "./calc-chain.js";
-import { resetFormatTable } from "../ssf/table.js";
 import { RELS as RELTYPE } from "../xml/namespaces.js";
 import { assertXmlPartLimits } from "../xml/limits.js";
 
@@ -56,8 +61,15 @@ function resolve_path(target: string, basePath: string): string {
  * Read a file from the ZIP as a string.
  * Throws if the file is not found and safe is not set.
  */
-function getZipString(zip: ZipArchive, path: string, safe?: boolean, opts?: ReadOptions): string | null {
-	const p = zipReadString(zip, path);
+function getZipString(
+	zip: ZipArchive,
+	path: string,
+	safe?: boolean,
+	opts?: ReadOptions & { xmlReadBudget?: WorksheetCellBudget },
+): string | null {
+	const entry = resolveZipPath(zip, path);
+	if (entry !== null) opts?.xmlReadBudget?.charge("workbook XML byte", zip.files[entry].byteLength);
+	const p = entry === null ? null : zipReadString(zip, entry);
 	if (p == null && !safe) {
 		throw new XlsxError("NOT_FOUND", "Could not find " + path);
 	}
@@ -68,7 +80,12 @@ function getZipString(zip: ZipArchive, path: string, safe?: boolean, opts?: Read
 }
 
 /** Read ZIP entry data as string (alias for XML-based files) */
-function getZipData(zip: ZipArchive, path: string, safe?: boolean, opts?: ReadOptions): string | null {
+function getZipData(
+	zip: ZipArchive,
+	path: string,
+	safe?: boolean,
+	opts?: ReadOptions & { xmlReadBudget?: WorksheetCellBudget },
+): string | null {
 	return getZipString(zip, path, safe, opts);
 }
 
@@ -132,18 +149,12 @@ function parse_sheet(
 	idx: number,
 	sheetRels: Record<string, Relationships>,
 	sheets: Record<string, WorkSheet>,
-	stype: string,
 	opts: any,
 	wb: WorkbookFile,
 	themes: ThemeData,
 	styles: StylesData,
 	strs: SST,
 ): void {
-	// Unsupported sheet types are listed in SheetNames but are not materialized.
-	if (stype !== "sheet") {
-		return;
-	}
-
 	let relationships: Relationships;
 	try {
 		relationships = parseRelationships(getZipString(zip, relsPath, true, opts), path, opts);
@@ -155,7 +166,14 @@ function parse_sheet(
 
 	const data = getZipData(zip, path, false, opts)!;
 
-	const _ws = parseWorksheetXml(data, opts, idx, relationships, wb, themes, styles);
+	const budget = new WorksheetCellBudget(
+		opts.maxWorksheetCells,
+		DEFAULT_MAX_IMPORT_CELLS,
+		"maxWorksheetCells",
+		opts.workbookCellBudget,
+	);
+	const sheetOptions = { ...opts, sheetCellBudget: budget };
+	const _ws = parseWorksheetXml(data, sheetOptions, idx, relationships, wb, themes, styles);
 
 	// Replace SST index placeholders with actual string values
 	resolveSharedStrings(_ws, strs, opts);
@@ -166,48 +184,34 @@ function parse_sheet(
 		// Scan sheet relationships for comments and threaded comments
 		const comments: any[] = [];
 		const commentCells = new Set<string>();
-		let tcomments: any[] = [];
-		if (relationships) {
-			for (const n of Object.keys(relationships)) {
-				// Skip internal keys
-				if (n === "!id" || n === "!idx") {
-					continue;
-				}
-				const rel = relationships[n];
-				if (!rel || !rel.Type) {
-					continue;
-				}
+		const legacyComments: Parameters<typeof insertCommentsIntoSheet>[1] = [];
+		const tcomments: Parameters<typeof insertCommentsIntoSheet>[1] = [];
+		const seenParts = new Set<string>();
 
-				// Parse legacy comments (ECMA-376 18.7)
-				if (rel.Type === RELTYPE.CMNT) {
-					const dfile = resolve_path(rel.Target, path);
-					const cmntData = getZipData(zip, dfile, true, opts);
-					if (cmntData) {
-						const parsedComments = parseCommentsXml(cmntData, opts);
-						if (parsedComments && parsedComments.length > 0) {
-							for (const comment of parsedComments) {
-								if (!commentCells.has(comment.ref)) {
-									commentCells.add(comment.ref);
-									comments.push(comment);
-								}
-							}
-							insertCommentsIntoSheet(_ws, parsedComments, false);
-						}
-					}
-				}
-				// Parse threaded comments (MS-XLSX extension)
-				if (rel.Type === RELTYPE.TCMNT) {
-					const dfile = resolve_path(rel.Target, path);
-					const tcData = getZipData(zip, dfile, true, opts);
-					if (tcData) {
-						tcomments = tcomments.concat(parseTcmntXml(tcData, opts));
+		for (const rel of Object.values(relationships["!id"])) {
+			if (rel.Type !== RELTYPE.CMNT && rel.Type !== RELTYPE.TCMNT) continue;
+			const entry = resolveZipPath(zip, resolve_path(rel.Target, path));
+			if (entry === null || seenParts.has(entry)) continue;
+			seenParts.add(entry);
+			const data = getZipData(zip, entry, true, opts);
+			if (!data) continue;
+			const threaded = rel.Type === RELTYPE.TCMNT;
+			const parsed = threaded ? parseTcmntXml(data, opts) : parseCommentsXml(data, opts);
+			for (const comment of parsed) {
+				opts.textBudget?.charge("workbook comment text", (comment.t?.length ?? 0) + (comment.r?.length ?? 0));
+				if (threaded) {
+					tcomments.push(comment);
+				} else {
+					legacyComments.push(comment);
+					if (!commentCells.has(comment.ref)) {
+						commentCells.add(comment.ref);
+						comments.push(comment);
 					}
 				}
 			}
 		}
-		if (tcomments.length > 0) {
-			insertCommentsIntoSheet(_ws, tcomments, true, opts.people || []);
-		}
+		insertCommentsIntoSheet(_ws, legacyComments, false, undefined, budget);
+		insertCommentsIntoSheet(_ws, tcomments, true, undefined, budget, opts.authorNames);
 
 		// Parse legacy VML drawings (comment anchor shapes)
 		const legacyDrawing = relationships?.["!id"]?.[(_ws as any)["!legrel"]];
@@ -236,8 +240,22 @@ function parse_sheet(
  * @throws XlsxError if the ZIP is not a valid XLSX file or the workbook is missing
  */
 export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
-	resetFormatTable();
-	const options: any = opts || {};
+	const options = {
+		...opts,
+		workbookCellBudget: new WorksheetCellBudget(
+			opts?.maxWorkbookCells,
+			DEFAULT_MAX_WORKBOOK_CELLS,
+			"maxWorkbookCells",
+		),
+		textBudget: new WorksheetCellBudget(opts?.maxWorkbookTextChars, DEFAULT_MAX_TEXT_CHARS, "maxWorkbookTextChars"),
+		xmlReadBudget: new WorksheetCellBudget(
+			opts?.maxTotalUncompressedBytes,
+			1024 * 1024 * 1024,
+			"maxTotalUncompressedBytes",
+		),
+		xlmeta: undefined as ReturnType<typeof parseMetadataXml> | undefined,
+		authorNames: undefined as Map<string, string> | undefined,
+	};
 
 	if (!zipHas(zip, "[Content_Types].xml")) {
 		throw new XlsxError("UNSUPPORTED", "Unsupported ZIP file");
@@ -248,7 +266,7 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 	// Fallback: if no workbook found in content types, try the default path
 	if (dir.workbooks.length === 0) {
 		const binname = "xl/workbook.xml";
-		if (getZipData(zip, binname, true, options)) {
+		if (zipHas(zip, binname)) {
 			dir.workbooks.push(binname);
 		}
 	}
@@ -382,78 +400,49 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 
 	// Parse people list (for threaded comment author resolution)
 	if ((dir.people || []).length >= 1) {
-		options.people = parsePeopleXml(getZipData(zip, stripLeadingSlash(dir.people[0]), true, options) || "");
+		const people = parsePeopleXml(getZipData(zip, stripLeadingSlash(dir.people[0]), true, options) || "");
+		options.authorNames = new Map(people.reverse().map(({ id, name }) => [id, name]));
 	}
 
 	// Map sheet entries to their ZIP paths via workbook relationships
 	const wbrelsArr = wbrels ? safe_parse_wbrels(wbrels, wb.Sheets) : null;
 
 	// Detect legacy naming: some files use "sheet.xml" instead of "sheet1.xml"
-	const nmode = getZipData(zip, "xl/worksheets/sheet.xml", true, options) ? 1 : 0;
+	const nmode = zipHas(zip, "xl/worksheets/sheet.xml") ? 1 : 0;
+	const requestedSheets =
+		options.sheets == null
+			? undefined
+			: new Set(
+					[options.sheets].flat().map((sheet) => (typeof sheet === "string" ? sheet.toLowerCase() : sheet)),
+				);
+	const parsedSheets = new Set<string>();
+	if (wb.Sheets.length > options.workbookCellBudget.limit) {
+		throw new XlsxError("LIMIT_EXCEEDED", "Workbook sheet count exceeds limit " + options.workbookCellBudget.limit);
+	}
 
 	for (let i = 0; i < props.Worksheets; ++i) {
-		let stype = "sheet";
+		if (requestedSheets && !requestedSheets.has(i) && !requestedSheets.has(props.SheetNames[i].toLowerCase()))
+			continue;
+		const relation = wbrelsArr?.[i];
+		if (relation && relation[2] !== "sheet") continue;
 		let path: string;
-		if (wbrelsArr && wbrelsArr[i]) {
-			// Resolve the sheet path from relationships, trying multiple fallback locations
-			path = "xl/" + wbrelsArr[i][1].replace(/[/]?xl\//, "");
-			if (!zipHas(zip, path)) {
-				path = wbrelsArr[i][1];
-			}
-			if (!zipHas(zip, path)) {
-				path = wbrelsfile.replace(/_rels\/[\S\s]*$/, "") + wbrelsArr[i][1];
-			}
-			stype = wbrelsArr[i][2];
+		if (relation) {
+			const target = relation[1];
+			path =
+				resolveZipPath(zip, "xl/" + target.replace(/[/]?xl\//, "")) ??
+				resolveZipPath(zip, target) ??
+				wbrelsfile.replace(/_rels\/[\S\s]*$/, "") + target;
 		} else {
-			// Fallback: construct path from sheet index
-			path = "xl/worksheets/sheet" + (i + 1 - nmode) + ".xml";
-			path = path.replace(/sheet0\./, "sheet.");
+			path = ("xl/worksheets/sheet" + (i + 1 - nmode) + ".xml").replace(/sheet0\./, "sheet.");
 		}
-
-		// Apply sheet filter (by index, name, or array of indices/names)
-		if (options.sheets != null) {
-			if (typeof options.sheets === "number" && i !== options.sheets) {
-				continue;
-			}
-			if (
-				typeof options.sheets === "string" &&
-				props.SheetNames[i].toLowerCase() !== options.sheets.toLowerCase()
-			) {
-				continue;
-			}
-			if (Array.isArray(options.sheets)) {
-				let seen = false;
-				for (const s of options.sheets) {
-					if (typeof s === "number" && s === i) {
-						seen = true;
-					}
-					if (typeof s === "string" && s.toLowerCase() === props.SheetNames[i].toLowerCase()) {
-						seen = true;
-					}
-				}
-				if (!seen) {
-					continue;
-				}
-			}
-		}
+		const part = resolveZipPath(zip, path);
+		if (part === null) throw new XlsxError("NOT_FOUND", "Could not find " + path);
+		if (parsedSheets.has(part)) throw new XlsxError("DUPLICATE", "Duplicate worksheet part " + part);
+		parsedSheets.add(part);
 
 		// Derive the per-sheet .rels path from the sheet path
 		const relsPath = path.replace(/^(.*)(\/)([^/]*)$/, "$1/_rels/$3.rels");
-		parse_sheet(
-			zip,
-			path,
-			relsPath,
-			props.SheetNames[i],
-			i,
-			sheetRels,
-			sheets,
-			stype,
-			options,
-			wb,
-			themes,
-			styles,
-			strs,
-		);
+		parse_sheet(zip, path, relsPath, props.SheetNames[i], i, sheetRels, sheets, options, wb, themes, styles, strs);
 	}
 
 	const result: WorkBook = {

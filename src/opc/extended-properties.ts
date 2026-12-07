@@ -1,3 +1,4 @@
+import { elementText, scanElements } from "../xml/scan.js";
 import type { FullProperties } from "../types.js";
 import { XML_HEADER } from "../xml/parser.js";
 import { unescapeXml, escapeXml } from "../xml/escape.js";
@@ -21,19 +22,6 @@ const EXT_PROPS: [string, string, string][] = [
 ];
 
 /**
- * Extract text content from an XML tag, allowing for optional namespace prefixes.
- * Builds a regex that matches both `<tag>` and `<ns:tag>` forms.
- * @param data - the XML string to search
- * @param tag - the local element name (without namespace prefix)
- * @returns the text content, or null if not found
- */
-function xml_extract_ns(data: string, tag: string): string | null {
-	const re = new RegExp("<(?:\\w+:)?" + tag + "[\\s>]([\\s\\S]*?)<\\/(?:\\w+:)?" + tag + ">");
-	const m = data.match(re);
-	return m ? m[1] : null;
-}
-
-/**
  * Parse OPC extended properties XML (Application, AppVersion, HeadingPairs, etc.)
  * into a partial FullProperties object.
  * @param data - raw XML string of the extended properties part
@@ -46,7 +34,7 @@ export function parseExtendedProperties(data: string, props?: Partial<FullProper
 	}
 
 	for (const propDef of EXT_PROPS) {
-		const xml = xml_extract_ns(data, propDef[0]);
+		const xml = elementText(data, propDef[0]);
 		switch (propDef[2]) {
 			case "string":
 				if (xml) {
@@ -62,21 +50,19 @@ export function parseExtendedProperties(data: string, props?: Partial<FullProper
 	// Parse HeadingPairs + TitlesOfParts to extract sheet names and count.
 	// HeadingPairs contains category labels and counts (e.g., "Worksheets" -> 3),
 	// TitlesOfParts contains all part titles in order.
-	const hpMatch = data.match(/<HeadingPairs>([\s\S]*?)<\/HeadingPairs>/);
-	const topMatch = data.match(/<TitlesOfParts>([\s\S]*?)<\/TitlesOfParts>/);
-	if (hpMatch && topMatch) {
-		const lpstrs = topMatch[1].match(/<vt:lpstr>([\s\S]*?)<\/vt:lpstr>/g);
-		if (lpstrs) {
-			const parts = lpstrs.map((lpstr) => {
-				const match = lpstr.match(/<vt:lpstr>([\s\S]*?)<\/vt:lpstr>/);
-				return match ? unescapeXml(match[1]) : "";
-			});
-			// The i4 value in HeadingPairs tells us how many of the parts are worksheets
-			const i4match = hpMatch[1].match(/<vt:i4>(\d+)<\/vt:i4>/);
-			if (i4match) {
-				(props as any).Worksheets = parseInt(i4match[1], 10);
-				(props as any).SheetNames = parts.slice(0, (props as any).Worksheets);
+	const headings = elementText(data, "HeadingPairs");
+	const titles = elementText(data, "TitlesOfParts");
+	if (headings && titles) {
+		const count = elementText(headings, "i4");
+		if (count && /^\d+$/.test(count)) {
+			const worksheets = Number(count);
+			const parts: string[] = [];
+			for (const part of scanElements(titles, "lpstr")) {
+				if (parts.length >= worksheets) break;
+				parts.push(unescapeXml(titles.slice(part.contentStart, part.contentEnd)));
 			}
+			props.Worksheets = worksheets;
+			props.SheetNames = parts;
 		}
 	}
 

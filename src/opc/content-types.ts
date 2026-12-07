@@ -1,5 +1,6 @@
+import { scanTags } from "../xml/scan.js";
 import { XlsxError } from "../errors.js";
-import { parseXmlTag, XML_HEADER, XML_TAG_REGEX } from "../xml/parser.js";
+import { parseXmlTag, XML_HEADER } from "../xml/parser.js";
 import { writeXmlElement } from "../xml/writer.js";
 import { XMLNS } from "../xml/namespaces.js";
 import type { XmlLimitOptions } from "../xml/limits.js";
@@ -161,8 +162,9 @@ export function parseContentTypes(data: string | null | undefined, opts?: XmlLim
 		return ct;
 	}
 	const ctext: Record<string, string> = {};
-	const matches = data.match(XML_TAG_REGEX) || [];
-	for (const x of matches) {
+	for (const tag of scanTags(data)) {
+		if (tag.closing) continue;
+		const x = data.slice(tag.start, tag.end);
 		const y = parseXmlTag(x, undefined, undefined, opts);
 		// Strip namespace prefix from tag name for uniform matching
 		switch ((y[0] as string).replace(nsregex, "<")) {
@@ -174,7 +176,7 @@ export function parseContentTypes(data: string | null | undefined, opts?: XmlLim
 				break;
 			case "<Default":
 				// Map file extension (lowercased) to its content type
-				ctext[y.Extension.toLowerCase()] = y.ContentType;
+				if (y.Extension != null) ctext[y.Extension.toLowerCase()] = y.ContentType;
 				break;
 			case "<Override":
 				// Classify the part into the correct category based on its content type

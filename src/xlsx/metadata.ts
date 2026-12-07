@@ -1,4 +1,5 @@
-import { parseXmlTag, XML_TAG_REGEX, XML_HEADER, stripNamespace } from "../xml/parser.js";
+import { scanTags } from "../xml/scan.js";
+import { parseXmlTag, XML_HEADER } from "../xml/parser.js";
 
 /** Parsed metadata structure from metadata.xml */
 export interface XLMeta {
@@ -33,75 +34,43 @@ export function parseMetadataXml(data: string, _opts?: any): XLMeta {
 	let metatype = 2;
 	let lastmeta: any;
 
-	const ignoredTags = new Set([
-		"<?xml",
-		"<metadata",
-		"</metadata>",
-		"<metadataTypes",
-		"</metadataTypes>",
-		"</metadataType>",
-		"</futureMetadata>",
-		"<bk>",
-		"</bk>",
-		"</rc>",
-		"<extLst",
-		"<extLst>",
-		"</extLst>",
-		"<extLst/>",
-		"<ext",
-		"</ext>",
-	]);
-
-	data.replace(XML_TAG_REGEX, function (x: string): string {
-		const y: any = parseXmlTag(x);
-		const tag = stripNamespace(y[0]);
-		if (ignoredTags.has(tag)) {
-			return x;
+	const typesByName = new Map<string, XLMeta["Types"][number]>();
+	for (const tag of scanTags(data)) {
+		if (tag.closing) {
+			if (tag.name === "cellMetadata" || tag.name === "valueMetadata") metatype = 2;
+			if (tag.name === "futureMetadata") lastmeta = undefined;
+			continue;
 		}
-		switch (tag) {
-			case "<metadataType":
-				out.Types.push({ name: y.name });
+		const attrs = parseXmlTag(data.slice(tag.start, tag.end));
+		switch (tag.name) {
+			case "metadataType": {
+				const type = { name: attrs.name };
+				out.Types.push(type);
+				typesByName.set(type.name, type);
 				break;
-			case "<futureMetadata":
-				// Associate future metadata with its type definition by name
-				for (let j = 0; j < out.Types.length; ++j) {
-					if (out.Types[j].name === y.name) {
-						lastmeta = out.Types[j];
-					}
+			}
+			case "futureMetadata":
+				lastmeta = typesByName.get(attrs.name);
+				break;
+			case "rc": {
+				const type = out.Types[attrs.t - 1];
+				if (type && metatype !== 2) {
+					const entries = metatype === 1 ? out.Cell : out.Value;
+					entries.push({ type: type.name, index: +attrs.v });
 				}
 				break;
-			case "<rc":
-				// <rc t="N" v="M"> references type index N (1-based) and value index M
-				if (metatype === 1) {
-					out.Cell.push({ type: out.Types[y.t - 1].name, index: +y.v });
-				} else if (metatype === 0) {
-					out.Value.push({ type: out.Types[y.t - 1].name, index: +y.v });
-				}
+			}
+			case "cellMetadata":
+				metatype = tag.selfClosing ? 2 : 1;
 				break;
-			case "<cellMetadata":
-				metatype = 1;
+			case "valueMetadata":
+				metatype = tag.selfClosing ? 2 : 0;
 				break;
-			case "</cellMetadata>":
-				metatype = 2;
-				break;
-			case "<valueMetadata":
-				metatype = 0;
-				break;
-			case "</valueMetadata>":
-				metatype = 2;
-				break;
-			case "<rvb":
-				// Rich value block offset: records the index into the rich data store
-				if (lastmeta) {
-					if (!lastmeta.offsets) {
-						lastmeta.offsets = [];
-					}
-					lastmeta.offsets.push(+y.i);
-				}
+			case "rvb":
+				if (lastmeta) (lastmeta.offsets ??= []).push(+attrs.i);
 				break;
 		}
-		return x;
-	});
+	}
 	return out;
 }
 

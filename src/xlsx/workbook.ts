@@ -1,5 +1,6 @@
+import { scanTags } from "../xml/scan.js";
 import { XlsxError } from "../errors.js";
-import { parseXmlTag, XML_TAG_REGEX, XML_HEADER, stripNamespace, parseXmlBoolean } from "../xml/parser.js";
+import { parseXmlTag, XML_HEADER, stripNamespace, parseXmlBoolean } from "../xml/parser.js";
 import { unescapeXml, escapeXml } from "../xml/escape.js";
 import { writeXmlElement } from "../xml/writer.js";
 import { XMLNS_main, XMLNS } from "../xml/namespaces.js";
@@ -218,13 +219,11 @@ export function validateSheetName(n: string, safe?: boolean): boolean {
  * @throws XlsxError if any name is invalid or duplicated
  */
 export function validateWorkbookNames(sheetNames: string[], _sheetEntries?: any[]): void {
-	for (let i = 0; i < sheetNames.length; ++i) {
-		validateSheetName(sheetNames[i]);
-		for (let j = 0; j < i; ++j) {
-			if (sheetNames[i] === sheetNames[j]) {
-				throw new XlsxError("DUPLICATE", "Duplicate Sheet Name: " + sheetNames[i]);
-			}
-		}
+	const seen = new Set<string>();
+	for (const name of sheetNames) {
+		validateSheetName(name);
+		if (seen.has(name)) throw new XlsxError("DUPLICATE", "Duplicate Sheet Name: " + name);
+		seen.add(name);
 	}
 }
 
@@ -275,82 +274,13 @@ export function parseWorkbookXml(data: string, _opts?: any): WorkbookFile {
 	let xmlns = "xmlns";
 	let dname: any = {};
 	// Track the character offset where the defined name content starts
-	let dnstart = 0;
+	let dnstart = -1;
 
-	const ignoredTags = new Set([
-		"<?xml",
-		"</workbook>",
-		"<fileVersion/>",
-		"</fileVersion>",
-		"<fileSharing",
-		"<fileSharing/>",
-		"</workbookPr>",
-		"<workbookProtection",
-		"<workbookProtection/>",
-		"<bookViews",
-		"<bookViews>",
-		"</bookViews>",
-		"</workbookView>",
-		"<sheets",
-		"<sheets>",
-		"</sheets>",
-		"</sheet>",
-		"<functionGroups",
-		"<functionGroups/>",
-		"<functionGroup",
-		"<externalReferences",
-		"</externalReferences>",
-		"<externalReferences>",
-		"<externalReference",
-		"<definedNames/>",
-		"<definedNames>",
-		"<definedNames",
-		"</definedNames>",
-		"<definedName/>",
-		"</calcPr>",
-		"<oleSize",
-		"<customWorkbookViews>",
-		"</customWorkbookViews>",
-		"<customWorkbookViews",
-		"<customWorkbookView",
-		"</customWorkbookView>",
-		"<pivotCaches>",
-		"</pivotCaches>",
-		"<pivotCaches",
-		"<pivotCache",
-		"<smartTagPr",
-		"<smartTagPr/>",
-		"<smartTagTypes",
-		"<smartTagTypes>",
-		"</smartTagTypes>",
-		"<smartTagType",
-		"<webPublishing",
-		"<webPublishing/>",
-		"<fileRecoveryPr",
-		"<fileRecoveryPr/>",
-		"<webPublishObjects>",
-		"<webPublishObjects",
-		"</webPublishObjects>",
-		"<webPublishObject",
-		"<extLst",
-		"<extLst>",
-		"</extLst>",
-		"<extLst/>",
-		"<ext",
-		"</ext>",
-		"<ArchID",
-		"<AlternateContent",
-		"<AlternateContent>",
-		"</AlternateContent>",
-		"<revisionPtr",
-	]);
-
-	data.replace(XML_TAG_REGEX, function xml_wb(xmlTag: string, idx: number): string {
-		const parsedTag: any = parseXmlTag(xmlTag);
+	for (const token of scanTags(data)) {
+		const idx = token.start;
+		const xmlTag = data.slice(idx, token.end);
+		const parsedTag = parseXmlTag(xmlTag);
 		const tag = stripNamespace(parsedTag[0]);
-		if (ignoredTags.has(tag)) {
-			return xmlTag;
-		}
 		switch (tag) {
 			case "<workbook":
 				// Detect namespace prefix (e.g. <x:workbook -> xmlns:x)
@@ -379,11 +309,11 @@ export function parseWorkbookXml(data: string, _opts?: any): WorkbookFile {
 							workbook.WBProps[propDef[0]] = parseInt(parsedTag[propDef[0]], 10);
 							break;
 						default:
-							workbook.WBProps[propDef[0]] = parsedTag[propDef[0]];
+							workbook.WBProps[propDef[0]] = unescapeXml(parsedTag[propDef[0]]);
 					}
 				});
 				if (parsedTag.codeName) {
-					workbook.WBProps.CodeName = parsedTag.codeName;
+					workbook.WBProps.CodeName = unescapeXml(parsedTag.codeName);
 				}
 				break;
 
@@ -406,16 +336,16 @@ export function parseWorkbookXml(data: string, _opts?: any): WorkbookFile {
 						parsedTag.Hidden = 0;
 				}
 				delete parsedTag.state;
-				parsedTag.name = unescapeXml(parsedTag.name);
+				parsedTag.name = unescapeXml(parsedTag.name ?? "");
 				delete parsedTag[0];
-				workbook.Sheets.push(parsedTag);
+				workbook.Sheets.push(parsedTag as SheetEntry);
 				break;
 
 			case "<definedName": {
 				dname = {};
-				dname.Name = parsedTag.name;
+				dname.Name = unescapeXml(parsedTag.name ?? "");
 				if (parsedTag.comment) {
-					dname.Comment = parsedTag.comment;
+					dname.Comment = unescapeXml(parsedTag.comment);
 				}
 				if (parsedTag.localSheetId) {
 					dname.Sheet = +parsedTag.localSheetId;
@@ -424,13 +354,16 @@ export function parseWorkbookXml(data: string, _opts?: any): WorkbookFile {
 					dname.Hidden = true;
 				}
 				// Record position after the opening tag to extract the Ref content later
-				dnstart = idx + xmlTag.length;
+				dnstart = token.selfClosing ? -1 : token.end;
 				break;
 			}
 			case "</definedName>": {
 				// Extract the defined name reference formula from between open/close tags
-				dname.Ref = unescapeXml(data.slice(dnstart, idx));
-				workbook.Names.push(dname);
+				if (dnstart >= 0) {
+					dname.Ref = unescapeXml(data.slice(dnstart, idx));
+					workbook.Names.push(dname);
+					dnstart = -1;
+				}
 				break;
 			}
 
@@ -440,8 +373,7 @@ export function parseWorkbookXml(data: string, _opts?: any): WorkbookFile {
 				workbook.CalcPr = parsedTag;
 				break;
 		}
-		return xmlTag;
-	});
+	}
 
 	if (XMLNS_main.indexOf(workbook.xmlns) === -1) {
 		throw new XlsxError("UNSUPPORTED", "Unknown Namespace: " + workbook.xmlns);
@@ -516,7 +448,7 @@ export function writeWorkbookXml(wb: WorkBook): string {
 	// Sheet list
 	lines.push("<sheets>");
 	for (let i = 0; i < wb.SheetNames.length; ++i) {
-		const sht: any = { name: escapeXml(wb.SheetNames[i].slice(0, 31)) };
+		const sht: any = { name: wb.SheetNames[i].slice(0, 31) };
 		// sheetId is 1-based
 		sht.sheetId = "" + (i + 1);
 		sht["r:id"] = "rId" + (i + 1);

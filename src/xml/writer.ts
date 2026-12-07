@@ -25,7 +25,7 @@ export function writeXmlTag(tagName: string, content: string): string {
  */
 function formatXmlAttributes(attributes: Record<string, string>): string {
 	return Object.keys(attributes)
-		.map((key) => " " + key + '="' + attributes[key] + '"')
+		.map((key) => " " + key + '="' + escapeXml(String(attributes[key])) + '"')
 		.join("");
 }
 

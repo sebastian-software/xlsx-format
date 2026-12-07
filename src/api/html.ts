@@ -1,3 +1,5 @@
+import { assertNumberFormatLength } from "../ssf/table.js";
+import { firstElement, scanElements } from "../xml/scan.js";
 import type { WorkSheet, Sheet2HTMLOpts, HTML2SheetOpts, Range, CellObject } from "../types.js";
 import { XlsxError } from "../errors.js";
 import { BErr } from "../types.js";
@@ -10,6 +12,7 @@ import { arrayToSheet } from "./aoa.js";
 import { HTML_ENTITY_VALUES } from "./html-entities.js";
 import {
 	DEFAULT_MAX_EXPORT_CELLS,
+	DEFAULT_MAX_TEXT_CHARS,
 	DEFAULT_MAX_IMPORT_CELLS,
 	WorksheetCellBudget,
 	worksheetOptionLimit,
@@ -189,6 +192,7 @@ function buildHtmlRow(
 	rowIndex: number,
 	options: Sheet2HTMLOpts,
 	mergeIndex: Map<number, HtmlMergeCell | null>,
+	outputBudget: WorksheetCellBudget,
 ): string {
 	const cells: string[] = [];
 
@@ -217,7 +221,10 @@ function buildHtmlRow(
 		// then fall back to escaped formatted text.
 		let cellContent = "";
 		if (cell && cell.v != null) {
-			cellContent = cell.h ? sanitizeCellHtml(cell.h) : escapeHtml(cell.w || formatCell(cell) || "");
+			const richHtml = typeof cell.h === "string" && cell.h;
+			const content = richHtml || String(cell.w || formatCell(cell) || "");
+			outputBudget.check("HTML cell character", content.length);
+			cellContent = richHtml ? sanitizeCellHtml(content) : escapeHtml(content);
 		}
 
 		const cellAttrs: Record<string, string> = {};
@@ -233,7 +240,7 @@ function buildHtmlRow(
 			cellContent = '<span contenteditable="true">' + cellContent + "</span>";
 		} else if (cell) {
 			// In non-editable mode, attach data attributes for round-tripping
-			cellAttrs["data-t"] = (cell && cell.t) || "z";
+			cellAttrs["data-t"] = String(cell.t || "z");
 			if (cell.v != null) {
 				cellAttrs["data-v"] = cell.v instanceof Date ? cell.v.toISOString() : String(cell.v);
 			}
@@ -241,23 +248,30 @@ function buildHtmlRow(
 				cellAttrs["data-z"] = String(cell.z);
 			}
 			if (cell.f != null) {
-				cellAttrs["data-f"] = cell.f;
+				cellAttrs["data-f"] = String(cell.f);
 			}
 			// Wrap in an anchor tag if the cell has a non-internal hyperlink,
 			// filtering out unsafe URI schemes unless sanitization is disabled.
+			const target = cell.l?.Target;
+			if (typeof target === "string") outputBudget.check("HTML hyperlink character", target.length);
 			if (
-				cell.l &&
-				(cell.l.Target || "#").charAt(0) !== "#" &&
-				(options.sanitizeLinks === false || isSanitizedLinkTarget(cell.l.Target || ""))
+				typeof target === "string" &&
+				(target || "#").charAt(0) !== "#" &&
+				(options.sanitizeLinks === false || isSanitizedLinkTarget(target))
 			) {
-				cellContent = writeHtmlElement("a", cellContent, { href: cell.l.Target });
+				cellContent = writeHtmlElement("a", cellContent, { href: target });
 			}
 		}
 		// Each cell gets a unique id: "{tableId}-{cellRef}" (e.g. "sjs-A1")
 		cellAttrs.id = (options.id || "sjs") + "-" + coord;
-		cells.push(writeHtmlElement("td", cellContent, cellAttrs));
+		const rawLength = Object.values(cellAttrs).reduce((sum, value) => sum + value.length, cellContent.length);
+		outputBudget.check("HTML cell character", rawLength);
+		const element = writeHtmlElement("td", cellContent, cellAttrs);
+		outputBudget.charge("HTML output character", element.length);
+		cells.push(element);
 	}
 
+	outputBudget.charge("HTML output character", 9);
 	return "<tr>" + cells.join("") + "</tr>";
 }
 
@@ -276,19 +290,19 @@ export function sheetToHtml(ws: WorkSheet, opts?: Sheet2HTMLOpts): string {
 	const options: Sheet2HTMLOpts = opts || {};
 	const header = options.header != null ? options.header : HTML_BEGIN;
 	const footer = options.footer != null ? options.footer : HTML_END;
-	const out: string[] = [header];
+	const outputBudget = new WorksheetCellBudget(options.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
+	const table = writeHtmlElement("table", "", options.id ? { id: options.id } : null);
+	outputBudget.charge("HTML output character", header.length + footer.length + table.length);
 	const budget = new WorksheetCellBudget(options.maxWorksheetCells, DEFAULT_MAX_EXPORT_CELLS);
 	const range = clampLargeExportRange(ws, decodeRange(ws["!ref"] || "A1"), budget);
 	const rows: string[] = [];
 	if (ws["!ref"] && range) {
 		const mergeIndex = buildHtmlMergeIndex(ws, range, budget);
 		for (let rowIdx = range.s.r; rowIdx <= range.e.r; ++rowIdx) {
-			rows.push(buildHtmlRow(ws, range, rowIdx, options, mergeIndex));
+			rows.push(buildHtmlRow(ws, range, rowIdx, options, mergeIndex, outputBudget));
 		}
 	}
-	out.push(writeHtmlElement("table", rows.join(""), options.id ? { id: options.id } : null));
-	out.push(footer);
-	return out.join("");
+	return header + table.slice(0, -8) + rows.join("") + "</table>" + footer;
 }
 
 const NUMERIC_REFERENCE_REPLACEMENTS: Readonly<Record<number, number>> = {
@@ -342,7 +356,18 @@ function decodeHtmlEntities(s: string): string {
 
 /** Strip HTML tags from a string, returning only text content */
 function stripTags(s: string): string {
-	return s.replace(/<[^>]*>/g, "");
+	const chunks: string[] = [];
+	let offset = 0;
+	for (;;) {
+		const start = s.indexOf("<", offset);
+		if (start === -1) break;
+		const end = s.indexOf(">", start + 1);
+		if (end === -1) break;
+		chunks.push(s.slice(offset, start));
+		offset = end + 1;
+	}
+	chunks.push(s.slice(offset));
+	return chunks.join("");
 }
 
 /** Extract an attribute value from a tag string */
@@ -387,20 +412,19 @@ function extractHtmlRows(tableBody: string, rowLimit: number): HtmlTableRow[] {
 		appendGroup(groupRows);
 		groupRows = [];
 	};
-	const tokenRegex = /<(thead|tbody|tfoot)\b[^>]*>|<\/(thead|tbody|tfoot)\s*>|<tr\b[^>]*>[\s\S]*?<\/tr>/gi;
-	let match: RegExpExecArray | null;
-	while ((match = tokenRegex.exec(tableBody))) {
-		if (match[1]) {
-			flushGroup();
-		} else if (match[2]) {
-			flushGroup();
+	for (const section of scanElements(tableBody, ["thead", "tbody", "tfoot", "tr"], true)) {
+		if (section.name === "tr") {
+			groupRows.push(tableBody.slice(section.contentStart, section.contentEnd));
 		} else {
-			groupRows.push(match[0]);
-			if (rows.length + groupRows.length >= rowLimit) {
-				flushGroup();
-				return rows;
+			flushGroup();
+			const body = tableBody.slice(section.contentStart, section.contentEnd);
+			for (const row of scanElements(body, "tr", true)) {
+				groupRows.push(body.slice(row.contentStart, row.contentEnd));
+				if (rows.length + groupRows.length >= rowLimit) break;
 			}
+			flushGroup();
 		}
+		if (rows.length + groupRows.length >= rowLimit) break;
 	}
 	flushGroup();
 	return rows;
@@ -489,12 +513,12 @@ export function htmlToSheet(html: string, opts?: HTML2SheetOpts): WorkSheet {
 	const sheetRows = worksheetOptionLimit(options.sheetRows, 0, "sheetRows");
 	const budget = new WorksheetCellBudget(options.maxWorksheetCells, DEFAULT_MAX_IMPORT_CELLS);
 	// Find the first <table>...</table> block
-	const tableMatch = html.match(/<table[^>]*>([\s\S]*?)<\/table>/i);
+	const tableMatch = firstElement(html, "table", true);
 	if (!tableMatch) {
 		return arrayToSheet([]);
 	}
 
-	const tableBody = tableMatch[1];
+	const tableBody = html.slice(tableMatch.contentStart, tableMatch.contentEnd);
 	const extractionLimit =
 		sheetRows > 0 ? Math.min(sheetRows, XLSX_MAX_ROWS + 1) : Math.min(maxRows, XLSX_MAX_ROWS) + 1;
 	const rowMatches = extractHtmlRows(tableBody, extractionLimit);
@@ -519,10 +543,9 @@ export function htmlToSheet(html: string, opts?: HTML2SheetOpts): WorkSheet {
 		}
 
 		const rowHtml = rowMatches[r].html;
-		const cellMatches = rowHtml.match(/<t[dh][^>]*>[\s\S]*?<\/t[dh]>/gi) || [];
 
 		let col = 0;
-		for (let ci = 0; ci < cellMatches.length; ci++) {
+		for (const cellElement of scanElements(rowHtml, ["td", "th"], true)) {
 			// Skip columns occupied by rowspan from prior rows
 			while (occupied[r][col]) {
 				col++;
@@ -531,9 +554,7 @@ export function htmlToSheet(html: string, opts?: HTML2SheetOpts): WorkSheet {
 				throw new XlsxError("MALFORMED", `HTML row exceeds XLSX column limit ${XLSX_MAX_COLUMNS}`);
 			}
 
-			const cellHtml = cellMatches[ci];
-			const tagEnd = cellHtml.indexOf(">");
-			const tag = cellHtml.slice(0, tagEnd + 1);
+			const tag = rowHtml.slice(cellElement.start, cellElement.contentStart);
 
 			const rowspanStr = getAttr(tag, "rowspan");
 			const colspanStr = getAttr(tag, "colspan");
@@ -551,7 +572,7 @@ export function htmlToSheet(html: string, opts?: HTML2SheetOpts): WorkSheet {
 			const dataZ = getAttr(tag, "data-z");
 
 			// Extract cell value
-			const innerHtml = cellHtml.slice(tagEnd + 1, cellHtml.lastIndexOf("</"));
+			const innerHtml = rowHtml.slice(cellElement.contentStart, cellElement.contentEnd);
 			const explicitCell = dataT ? typedCell(dataT, dataV) : null;
 			let value: CellObject | string | number | boolean;
 			if (explicitCell) {
@@ -560,6 +581,7 @@ export function htmlToSheet(html: string, opts?: HTML2SheetOpts): WorkSheet {
 				}
 				if (dataZ != null) {
 					explicitCell.z = decodeHtmlEntities(dataZ);
+					assertNumberFormatLength(explicitCell.z);
 				}
 				value = explicitCell;
 			} else {

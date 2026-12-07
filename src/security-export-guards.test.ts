@@ -174,7 +174,7 @@ describe("export security guards", () => {
 		expect(parsed.Sheets.S["!ref"]).toBe("A1:B1");
 	});
 
-	it("rejects an occupied far edge under every default export budget", async () => {
+	it("rejects large rectangular exports and writes isolated XLSX cells", async () => {
 		const ws = {
 			"!ref": "A1:A1048576",
 			A1048576: { t: "n", v: 7, f: "SUM(A1:A2)" },
@@ -188,9 +188,9 @@ describe("export security guards", () => {
 		]) {
 			expect(operation).toThrow(/worksheet export cell count 1048576 exceeds limit 1000000/);
 		}
-		await expect(write(createWorkbook(ws, "S"))).rejects.toThrow(
-			/worksheet export cell count 1048576 exceeds limit 1000000/,
-		);
+		const workbook = createWorkbook(ws, "S");
+		const parsed = await read(await write(workbook, { maxWorksheetCells: 1 }));
+		expect(parsed.Sheets.S.A1048576?.v).toBe(7);
 	});
 
 	it("preserves an occupied edge when the caller raises the export budget", async () => {

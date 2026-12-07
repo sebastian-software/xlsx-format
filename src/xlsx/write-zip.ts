@@ -1,3 +1,10 @@
+import { XlsxError } from "../errors.js";
+import {
+	DEFAULT_MAX_EXPORT_CELLS,
+	DEFAULT_MAX_TEXT_CHARS,
+	DEFAULT_MAX_WORKBOOK_CELLS,
+	WorksheetCellBudget,
+} from "../utils/worksheet-budget.js";
 import type { WorkBook } from "../types.js";
 import type { ZipArchive } from "../zip/index.js";
 import type { Relationships } from "../opc/relationships.js";
@@ -15,7 +22,6 @@ import { writeWorksheetXml } from "./worksheet.js";
 import { collectCellComments, writeCommentsXml, writeTcmntXml, writePeopleXml } from "./comments.js";
 import { writeVml } from "./vml.js";
 import { writeMetadataXml } from "./metadata.js";
-import { resetFormatTable, formatTable, loadFormatTable } from "../ssf/table.js";
 import { RELS as RELTYPE } from "../xml/namespaces.js";
 
 /**
@@ -30,15 +36,6 @@ import { RELS as RELTYPE } from "../xml/namespaces.js";
  * @returns ZipArchive containing all XLSX parts ready for final compression
  */
 export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
-	// Initialize the spreadsheet format table (SSF) from the workbook
-	if (wb && !(wb as any).SSF) {
-		(wb as any).SSF = { ...formatTable };
-	}
-	if (wb && (wb as any).SSF) {
-		resetFormatTable();
-		loadFormatTable((wb as any).SSF);
-	}
-
 	// Initialize shared write state on opts
 	opts.rels = { "!id": {} } as any; // Top-level .rels
 	opts.wbrels = { "!id": {} } as any; // xl/_rels/workbook.xml.rels
@@ -49,6 +46,21 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 
 	const ct = createContentTypes();
 	const zip = zipCreate();
+	const outputBudget = new WorksheetCellBudget(opts.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
+	opts.outputBudget = outputBudget;
+	opts.stringWorkBudget = new WorksheetCellBudget(opts.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
+	opts.workbookCellBudget = new WorksheetCellBudget(
+		opts.maxWorkbookCells,
+		DEFAULT_MAX_WORKBOOK_CELLS,
+		"maxWorkbookCells",
+	);
+	if (wb.SheetNames.length > opts.workbookCellBudget.limit) {
+		throw new XlsxError("LIMIT_EXCEEDED", "Workbook sheet count exceeds limit " + opts.workbookCellBudget.limit);
+	}
+	const addPart = (path: string, xml: string): void => {
+		outputBudget.charge("XLSX output character", xml.length);
+		zipAddString(zip, path, xml);
+	};
 	let filePath = "";
 
 	opts.cellXfs = [];
@@ -62,7 +74,7 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 
 	// --- Core properties (title, author, dates, etc.) ---
 	filePath = "docProps/core.xml";
-	zipAddString(zip, filePath, writeCoreProperties(wb.Props, opts));
+	addPart(filePath, writeCoreProperties(wb.Props, opts));
 	ct.coreprops.push(filePath);
 	addRelationship(opts.rels, 2, filePath, RELTYPE.CORE_PROPS);
 
@@ -83,22 +95,28 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 		(wb.Props as any).SheetNames = visibleSheetNames;
 	}
 	(wb.Props as any).Worksheets = (wb.Props as any).SheetNames.length;
-	zipAddString(zip, filePath, writeExtendedProperties(wb.Props));
+	addPart(filePath, writeExtendedProperties(wb.Props));
 	ct.extprops.push(filePath);
 	addRelationship(opts.rels, 3, filePath, RELTYPE.EXT_PROPS);
 
 	// --- Custom properties ---
 	if (wb.Custprops !== wb.Props && Object.keys(wb.Custprops || {}).length > 0) {
 		filePath = "docProps/custom.xml";
-		zipAddString(zip, filePath, writeCustomProperties(wb.Custprops));
+		addPart(filePath, writeCustomProperties(wb.Custprops));
 		ct.custprops.push(filePath);
 		addRelationship(opts.rels, 4, filePath, RELTYPE.CUST_PROPS);
 	}
 
 	// People list for threaded comments; starts with a default author
 	const people: string[] = ["SheetJ5"];
+	opts.personIds = new Map([[people[0], 0]]);
 	opts.tcid = 0; // Threaded comment ID counter
 
+	const commentScanBudget = new WorksheetCellBudget(
+		opts.maxWorkbookCells,
+		DEFAULT_MAX_WORKBOOK_CELLS,
+		"maxWorkbookCells",
+	);
 	// --- Worksheets ---
 	for (let rId = 1; rId <= wb.SheetNames.length; ++rId) {
 		const wsrels: Relationships = { "!id": {} };
@@ -107,16 +125,32 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 		let needtc = false;
 
 		if (ws) {
-			comments = collectCellComments(ws);
+			const budget = new WorksheetCellBudget(
+				opts.maxWorksheetCells,
+				DEFAULT_MAX_EXPORT_CELLS,
+				"maxWorksheetCells",
+				commentScanBudget,
+			);
+			comments = collectCellComments(ws, budget);
 			// Preserve the historical internal staging property as a fallback.
 			if (comments.length === 0 && Array.isArray((ws as any)["!comments"])) {
+				budget.charge("worksheet comment group", (ws as any)["!comments"].length);
 				comments = (ws as any)["!comments"].map(([ref, list]: [string, any[]]) => {
+					budget.charge("worksheet comment", list.length);
 					const copied = list.map((comment) => ({ ...comment }));
 					if ((list as any).hidden != null) {
 						(copied as any).hidden = (list as any).hidden;
 					}
 					return [ref, copied];
 				});
+			}
+			for (const [, list] of comments) {
+				for (const comment of list) {
+					opts.stringWorkBudget.charge(
+						"XLSX comment character",
+						String(comment.a ?? "").length + String(comment.t ?? "").length,
+					);
+				}
 			}
 			// A public helper can append a legacy-shaped comment to an imported thread.
 			// Serialize the copied list as one thread so no comment is discarded.
@@ -146,22 +180,22 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 			// Write threaded comments if needed
 			if (needtc) {
 				const cf = "xl/threadedComments/threadedComment" + rId + ".xml";
-				zipAddString(zip, cf, writeTcmntXml(comments, people, opts));
+				addPart(cf, writeTcmntXml(comments, people, opts));
 				ct.threadedcomments.push(cf);
 			}
 
 			// Write legacy comments XML (always needed when comments exist)
 			const cf2 = "xl/comments" + rId + ".xml";
-			zipAddString(zip, cf2, writeCommentsXml(comments));
+			addPart(cf2, writeCommentsXml(comments));
 			ct.comments.push(cf2);
 
 			// Write VML drawing for comment anchor shapes and visibility.
-			zipAddString(zip, "xl/drawings/vmlDrawing" + rId + ".vml", writeVml(rId, comments));
+			addPart("xl/drawings/vmlDrawing" + rId + ".vml", writeVml(rId, comments));
 		}
 
 		// Write per-sheet relationships if any exist
 		if ((wsrels["!id"] as any).rId1) {
-			zipAddString(zip, getRelsPath(filePath), writeRelationships(wsrels));
+			addPart(getRelsPath(filePath), writeRelationships(wsrels));
 		}
 	}
 
@@ -175,40 +209,40 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 
 	// --- Workbook ---
 	filePath = "xl/workbook.xml";
-	zipAddString(zip, filePath, writeWorkbookXml(wb));
+	addPart(filePath, writeWorkbookXml(wb));
 	ct.workbooks.push(filePath);
 	addRelationship(opts.rels, 1, filePath, RELTYPE.WB);
 
 	// --- Theme ---
 	filePath = "xl/theme/theme1.xml";
-	zipAddString(zip, filePath, write_theme_xml());
+	addPart(filePath, write_theme_xml());
 	ct.themes.push(filePath);
 	addRelationship(opts.wbrels, -1, "theme/theme1.xml", RELTYPE.THEME);
 
 	// --- Styles ---
 	filePath = "xl/styles.xml";
-	zipAddString(zip, filePath, writeStylesXml(wb, opts));
+	addPart(filePath, writeStylesXml(wb, opts));
 	ct.styles.push(filePath);
 	addRelationship(opts.wbrels, -1, "styles.xml", RELTYPE.STY);
 
 	// --- Metadata (dynamic array support) ---
 	filePath = "xl/metadata.xml";
-	zipAddString(zip, filePath, writeMetadataXml());
+	addPart(filePath, writeMetadataXml());
 	ct.metadata.push(filePath);
 	addRelationship(opts.wbrels, -1, "metadata.xml", RELTYPE.META);
 
 	// --- People (for threaded comments authorship) ---
 	if (people.length > 1) {
 		filePath = "xl/persons/person.xml";
-		zipAddString(zip, filePath, writePeopleXml(people));
+		addPart(filePath, writePeopleXml(people));
 		ct.people.push(filePath);
 		addRelationship(opts.wbrels, -1, "persons/person.xml", RELTYPE.PEOPLE);
 	}
 
 	// --- Content types and top-level relationships ---
-	zipAddString(zip, "[Content_Types].xml", writeContentTypes(ct, opts));
-	zipAddString(zip, "_rels/.rels", writeRelationships(opts.rels));
-	zipAddString(zip, "xl/_rels/workbook.xml.rels", writeRelationships(opts.wbrels));
+	addPart("[Content_Types].xml", writeContentTypes(ct, opts));
+	addPart("_rels/.rels", writeRelationships(opts.rels));
+	addPart("xl/_rels/workbook.xml.rels", writeRelationships(opts.wbrels));
 
 	return zip;
 }
