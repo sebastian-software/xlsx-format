@@ -53,7 +53,8 @@ describe("spreadsheet resource limits", () => {
 		});
 		const bytes = await write(workbook, { maxWorkbookCells: 4 });
 		await expect(read(bytes, { maxWorkbookCells: 3 })).rejects.toMatchObject({ code: "LIMIT_EXCEEDED" });
-		expect((await read(bytes, { maxWorkbookCells: 4 })).Sheets.Second.B1?.v).toBe(4);
+		const restored = await read(bytes, { maxWorkbookCells: 4 });
+		expect(restored.Sheets.Second.B1?.v).toBe(4);
 	});
 
 	it("uses stored cells when writing styled dense sheets", async () => {

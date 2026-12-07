@@ -30,7 +30,9 @@ export function collectCellComments(sheet: WorkSheet, budget?: WorksheetCellBudg
 
 	for (const { r, c, cell } of worksheetCells(sheet)) {
 		budget?.charge("worksheet comment scan cell", 1);
-		if (cell.c?.length) add(encodeCell({ r, c }), cell);
+		if (cell.c?.length) {
+			add(encodeCell({ r, c }), cell);
+		}
 	}
 
 	return out;
@@ -75,7 +77,9 @@ export function insertCommentsIntoSheet(
 	const seen = new Map<string, boolean>();
 	for (const comment of comments) {
 		const r = decodeWorksheetCell(comment.ref);
-		if (!r) continue;
+		if (!r) {
+			continue;
+		}
 		budget.charge("worksheet comment", 1);
 		let cell: any;
 		if (dense) {
@@ -127,14 +131,22 @@ export function insertCommentsIntoSheet(
 			hasThread = false;
 			let retained = 0;
 			for (const previous of cell.c) {
-				if (previous.T) hasThread = true;
-				if (!threaded || previous.T) cell.c[retained++] = previous;
+				if (previous.T) {
+					hasThread = true;
+				}
+				if (!threaded || previous.T) {
+					cell.c[retained++] = previous;
+				}
 			}
 			cell.c.length = retained;
 			seen.set(comment.ref, threaded || hasThread);
 		}
-		if (!threaded && hasThread) continue;
-		if (threaded) o.a = names.get(o.a) || o.a;
+		if (!threaded && hasThread) {
+			continue;
+		}
+		if (threaded) {
+			o.a = names.get(o.a) || o.a;
+		}
 		cell.c.push(o);
 	}
 }
@@ -167,7 +179,9 @@ export function parseCommentsXml(data: string, opts?: any): RawComment[] {
 	for (const item of scanElements(list, "comment")) {
 		const attrs = parseXmlTag(list.slice(item.start, item.contentStart), undefined, undefined, opts);
 		const cell = decodeWorksheetCell(attrs.ref);
-		if (!cell || (opts?.sheetRows && opts.sheetRows <= cell.r)) continue;
+		if (!cell || (opts?.sheetRows && opts.sheetRows <= cell.r)) {
+			continue;
+		}
 		const body = list.slice(item.contentStart, item.contentEnd);
 		const text = firstElement(body, "text");
 		const rt = parse_si_simple(text ? body.slice(text.start, text.end) : "");
@@ -178,7 +192,9 @@ export function parseCommentsXml(data: string, opts?: any): RawComment[] {
 			t: rt.t.replace(/\r\n?/g, "\n"),
 			r: rt.r,
 		};
-		if (opts?.cellHTML) comment.h = rt.h;
+		if (opts?.cellHTML) {
+			comment.h = rt.h;
+		}
 		commentList.push(comment);
 	}
 	return commentList;
@@ -199,7 +215,9 @@ export function writeCommentsXml(data: [string, any[]][]): string {
 	// Build unique author list
 	const authors = new Map<string, number>();
 	const addAuthor = (name: string): void => {
-		if (authors.has(name)) return;
+		if (authors.has(name)) {
+			return;
+		}
 		authors.set(name, authors.size);
 		o.push("<author>" + escapeXml(name) + "</author>");
 	};
@@ -207,10 +225,14 @@ export function writeCommentsXml(data: [string, any[]][]): string {
 	for (const [, comments] of data) {
 		for (const comment of comments) {
 			addAuthor(String(comment.a ?? ""));
-			if (comment.T && comment.ID) addAuthor("tc=" + comment.ID);
+			if (comment.T && comment.ID) {
+				addAuthor("tc=" + comment.ID);
+			}
 		}
 	}
-	if (!authors.size) addAuthor("SheetJ5");
+	if (!authors.size) {
+		addAuthor("SheetJ5");
+	}
 	o.push("</authors>");
 	o.push("<commentList>");
 
@@ -277,7 +299,9 @@ export function parseTcmntXml(data: string, _opts?: any): RawComment[] {
 	for (const item of scanElements(data, "threadedComment")) {
 		const attrs = parseXmlTag(data.slice(item.start, item.contentStart), undefined, undefined, _opts);
 		const cell = decodeWorksheetCell(attrs.ref);
-		if (!cell || (_opts?.sheetRows && _opts.sheetRows <= cell.r)) continue;
+		if (!cell || (_opts?.sheetRows && _opts.sheetRows <= cell.r)) {
+			continue;
+		}
 		const text = elementText(data.slice(item.contentStart, item.contentEnd), "text");
 		if (text !== undefined) {
 			out.push({
@@ -363,9 +387,13 @@ export function writeTcmntXml(
 export function parsePeopleXml(data: string): { name: string; id: string }[] {
 	const out: { name: string; id: string }[] = [];
 	for (const tag of scanTags(data)) {
-		if (tag.name !== "person" || tag.closing) continue;
+		if (tag.name !== "person" || tag.closing) {
+			continue;
+		}
 		const attrs = parseXmlTag(data.slice(tag.start, tag.end));
-		if (attrs.id != null) out.push({ name: unescapeXml(attrs.displayname ?? ""), id: attrs.id });
+		if (attrs.id != null) {
+			out.push({ name: unescapeXml(attrs.displayname ?? ""), id: attrs.id });
+		}
 	}
 	return out;
 }

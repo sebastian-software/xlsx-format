@@ -30,7 +30,9 @@ export function parseVml(data: string, sheet: WorkSheet, comments: any[]): void 
 		const body = data.slice(shape.contentStart, shape.contentEnd);
 		for (const client of scanElements(body, "ClientData")) {
 			const attrs = parseXmlTag(body.slice(client.start, client.contentStart));
-			if (attrs.ObjectType !== "Note") continue;
+			if (attrs.ObjectType !== "Note") {
+				continue;
+			}
 			const content = body.slice(client.contentStart, client.contentEnd);
 			const row = elementText(content, "Row")?.trim() ?? "";
 			const column = elementText(content, "Column")?.trim() ?? "";
@@ -44,7 +46,9 @@ export function parseVml(data: string, sheet: WorkSheet, comments: any[]): void 
 					: comments[cidx]?.ref;
 			const address = decodeWorksheetCell(ref);
 			const cell = address && getCell(sheet, address.r, address.c);
-			if (cell?.c) cell.c.hidden = hidden;
+			if (cell?.c) {
+				cell.c.hidden = hidden;
+			}
 			++cidx;
 			break;
 		}

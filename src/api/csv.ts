@@ -39,7 +39,9 @@ function quoteCsvField(
 		containsSeparatorCharacter(text, recordSeparator)
 	) {
 		let length = text.length + 2;
-		for (let index = firstQuote; index !== -1; index = text.indexOf('"', index + 1)) ++length;
+		for (let index = firstQuote; index !== -1; index = text.indexOf('"', index + 1)) {
+			++length;
+		}
 		outputBudget.charge("CSV output character", length);
 		return '"' + text.replace(qreg, '""') + '"';
 	}
@@ -196,7 +198,9 @@ export function sheetToCsv(sheet: WorkSheet, opts?: Sheet2CSVOpts): string {
 		}
 		// Prepend the record separator for all rows after the first
 		if (row || options.blankrows !== false) {
-			if (rowCount) outputBudget.charge("CSV output character", recordSeparator.length);
+			if (rowCount) {
+				outputBudget.charge("CSV output character", recordSeparator.length);
+			}
 			out.push((rowCount++ ? recordSeparator : "") + row);
 		}
 	}

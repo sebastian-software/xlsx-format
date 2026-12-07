@@ -32,10 +32,15 @@ export function parseCalcChainXml(data: string): CalcChainEntry[] {
 	// Sticky sheet index: persists across entries when not explicitly set
 	let i: any = 1;
 	for (const tag of scanTags(data)) {
-		if (tag.name !== "c" || tag.closing) continue;
+		if (tag.name !== "c" || tag.closing) {
+			continue;
+		}
 		const entry: any = parseXmlTag(data.slice(tag.start, tag.end), true);
-		if (entry.i) i = entry.i;
-		else entry.i = i;
+		if (entry.i) {
+			i = entry.i;
+		} else {
+			entry.i = i;
+		}
 		d.push(entry);
 	}
 	return d;

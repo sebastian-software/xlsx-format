@@ -58,7 +58,9 @@ export function parseExtendedProperties(data: string, props?: Partial<FullProper
 			const worksheets = Number(count);
 			const parts: string[] = [];
 			for (const part of scanElements(titles, "lpstr")) {
-				if (parts.length >= worksheets) break;
+				if (parts.length >= worksheets) {
+					break;
+				}
 				parts.push(unescapeXml(titles.slice(part.contentStart, part.contentEnd)));
 			}
 			props.Worksheets = worksheets;

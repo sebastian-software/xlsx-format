@@ -350,7 +350,9 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 		throw new XlsxError("LIMIT_EXCEEDED", "JSON input exceeds XLSX column limit");
 	}
 	for (const [index, key] of nextHeaders.entries()) {
-		if (!indexes.has(key)) indexes.set(key, index);
+		if (!indexes.has(key)) {
+			indexes.set(key, index);
+		}
 	}
 	const budget = new WorksheetCellBudget(options.maxWorksheetCells, DEFAULT_MAX_IMPORT_CELLS);
 	// Empty objects still consume a row in dense mode.
@@ -359,7 +361,9 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 		const keys = Object.keys(row);
 		budget.charge("worksheet cell", keys.length);
 		for (const key of keys) {
-			if (indexes.has(key)) continue;
+			if (indexes.has(key)) {
+				continue;
+			}
 			if (nextHeaders.length >= maxColumns) {
 				throw new XlsxError("LIMIT_EXCEEDED", "JSON input exceeds XLSX column limit");
 			}
@@ -368,8 +372,12 @@ export function addJsonToSheet(existingSheet: WorkSheet | null, jsonData: any[],
 		}
 		return keys;
 	});
-	if (offset) budget.charge("worksheet header cell", nextHeaders.length);
-	for (let i = headers.length; i < nextHeaders.length; i++) headers.push(nextHeaders[i]);
+	if (offset) {
+		budget.charge("worksheet header cell", nextHeaders.length);
+	}
+	for (let i = headers.length; i < nextHeaders.length; i++) {
+		headers.push(nextHeaders[i]);
+	}
 
 	jsonData.forEach((rowObj, rowIdx) => {
 		if (dense && !worksheet["!data"][originRow + rowIdx + offset]) {

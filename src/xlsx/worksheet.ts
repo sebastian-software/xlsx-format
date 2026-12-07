@@ -216,7 +216,9 @@ function parseWorksheetXml_hlinks(
 					"worksheet hyperlink character",
 					target.length + (tag.location?.length ?? 0) + (tag.tooltip?.length ?? 0),
 				);
-				if (tag.location) target += "#" + tag.location;
+				if (tag.location) {
+					target += "#" + tag.location;
+				}
 				cell!.l = { Target: target };
 				if (tag.tooltip) {
 					cell!.l.Tooltip = tag.tooltip;
@@ -329,8 +331,9 @@ function parseSheetData(
 					const skippedRef = skippedCellTag.r;
 					const skippedCellValue = rowStr.slice(skippedCell.contentStart, skippedCell.contentEnd);
 					const skippedFormula = firstElement(skippedCellValue, "f");
-					if (!skippedRef || !skippedFormula || skippedFormula.contentStart === skippedFormula.contentEnd)
+					if (!skippedRef || !skippedFormula || skippedFormula.contentStart === skippedFormula.contentEnd) {
 						continue;
+					}
 					parseWorksheetCellColumn(skippedRef, R);
 					if (skippedFormula.contentEnd - skippedFormula.contentStart > 8192 * 8) {
 						throw new XlsxError("LIMIT_EXCEEDED", "Worksheet formula exceeds the 8,192-character limit");
@@ -351,8 +354,9 @@ function parseSheetData(
 					const formula = unescapeXml(
 						skippedCellValue.slice(skippedFormula.contentStart, skippedFormula.contentEnd),
 					);
-					if (formula.length > 8192)
+					if (formula.length > 8192) {
 						throw new XlsxError("LIMIT_EXCEEDED", "Worksheet formula exceeds the 8,192-character limit");
+					}
 					sharedFormulas.set(si, {
 						formula,
 						origin: skippedRef,
@@ -600,7 +604,9 @@ export function resolveSharedStrings(s: WorkSheet, sst: SST, opts: any): void {
 			}
 		}
 	};
-	for (const { cell } of worksheetCells(s)) resolveCell(cell);
+	for (const { cell } of worksheetCells(s)) {
+		resolveCell(cell);
+	}
 }
 
 /**
@@ -903,13 +909,21 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 	let maxRow = -1;
 	let maxCol = -1;
 	const declared = ws["!ref"] ? safeDecodeRange(ws["!ref"]) : undefined;
-	if (declared) rangeCellCount(declared, "worksheet export range");
+	if (declared) {
+		rangeCellCount(declared, "worksheet export range");
+	}
 	for (const { r, c, cell } of worksheetCells(ws)) {
 		budget.charge("worksheet export cell", 1);
-		if (!declared || r < declared.s.r || r > declared.e.r || c < declared.s.c || c > declared.e.c) continue;
-		if (cell.t === "z" && getCellStyleIndex(opts, cell) == null) continue;
+		if (!declared || r < declared.s.r || r > declared.e.r || c < declared.s.c || c > declared.e.c) {
+			continue;
+		}
+		if (cell.t === "z" && getCellStyleIndex(opts, cell) == null) {
+			continue;
+		}
 		let cells = rows.get(r);
-		if (!cells) rows.set(r, (cells = []));
+		if (!cells) {
+			rows.set(r, (cells = []));
+		}
 		cells.push({ col: c, cell });
 		maxRow = Math.max(maxRow, r);
 		maxCol = Math.max(maxCol, c);
@@ -999,13 +1013,17 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 			const text = cell.t === "s" ? String(cell.v) : "";
 			if (cell.t === "s") {
 				const size = text.length + (typeof cell.r === "string" ? cell.r.length : 0);
-				if (!opts.bookSST || cell.f)
+				if (!opts.bookSST || cell.f) {
 					outputBudget.check(
 						"XLSX string character",
 						Math.max(text.length, typeof cell.r === "string" ? cell.r.length : 0),
 					);
-				if (opts.stringWorkBudget) stringWorkBudget.charge("XLSX string character", size);
-				else stringWorkBudget.check("XLSX string character", size);
+				}
+				if (opts.stringWorkBudget) {
+					stringWorkBudget.charge("XLSX string character", size);
+				} else {
+					stringWorkBudget.check("XLSX string character", size);
+				}
 			}
 			const richText = cell.t === "s" && !cell.f ? safeRichTextXml(cell.r, text) : undefined;
 
@@ -1015,7 +1033,9 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 					cellTypeAttr = "b";
 					break;
 				case "n":
-					if (cell.v == null) break;
+					if (cell.v == null) {
+						break;
+					}
 					if (typeof cell.v !== "number") {
 						throw new XlsxError("INVALID_ARGUMENT", "Invalid numeric worksheet cell " + addr);
 					}
@@ -1035,11 +1055,11 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 						throw new XlsxError("INVALID_ARGUMENT", "Invalid date worksheet cell " + addr);
 					}
 					if (opts.cellDates) {
-						cellValueStr = (cell.v as Date).toISOString();
+						cellValueStr = cell.v.toISOString();
 						cellTypeAttr = "d";
 					} else {
 						// Convert date to serial number for non-cellDates mode
-						cellValueStr = String(dateToSerialNumber(cell.v as Date, _wb?.Workbook?.WBProps?.date1904));
+						cellValueStr = String(dateToSerialNumber(cell.v, _wb?.Workbook?.WBProps?.date1904));
 					}
 					break;
 				case "s":
@@ -1075,8 +1095,11 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 			}
 			cellXml += ">";
 			if (cell.f) {
-				const formula = String(cell.f);
-				const ref = cell.F ? String(cell.F) : undefined;
+				const formula = cell.f;
+				const ref = cell.F;
+				if (typeof formula !== "string" || (ref != null && typeof ref !== "string")) {
+					throw new XlsxError("INVALID_ARGUMENT", "Invalid worksheet formula at " + addr);
+				}
 				outputBudget.check("worksheet formula character", formula.length + (ref?.length ?? 0));
 				cellXml += writeXmlElement("f", escapeXml(formula), ref ? { ref, t: "array" } : null);
 			}

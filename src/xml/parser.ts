@@ -53,7 +53,9 @@ export function parseXmlTag(
 		assertXmlCountWithinLimit("XML attribute", ++attrCount, maxXmlAttributesPerTag);
 		let attrName = attrMatch[1];
 		const attrValue = attrMatch[3] ?? attrMatch[4] ?? attrMatch[5];
-		if (attrName === "__proto__") continue;
+		if (attrName === "__proto__") {
+			continue;
+		}
 
 		// Check for namespace prefix by finding ':' (charCode 58)
 		let colonPos = 0;

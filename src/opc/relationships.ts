@@ -73,7 +73,7 @@ export function parseRelationships(
 	currentFilePath: string,
 	opts?: XmlLimitOptions,
 ): Relationships {
-	const rels = { "!id": Object.create(null) } as any as Relationships;
+	const rels: Relationships = { "!id": {} };
 	if (!data) {
 		return rels;
 	}
@@ -83,10 +83,15 @@ export function parseRelationships(
 	}
 
 	for (const tag of scanTags(data)) {
-		if (tag.closing) continue;
+		if (tag.closing) {
+			continue;
+		}
 		const x = data.slice(tag.start, tag.end);
 		const y = parseXmlTag(x, undefined, undefined, opts);
-		if (tag.name === "Relationship" && y.Target != null && y.Id != null) {
+		if (tag.name === "Relationship") {
+			if (y.Target == null || y.Id == null) {
+				throw new XlsxError("MALFORMED", "Worksheet relationship is missing its Target or Id");
+			}
 			const rel: RelEntry = {
 				Type: y.Type,
 				Target: unescapeXml(y.Target),
@@ -105,7 +110,12 @@ export function parseRelationships(
 					configurable: true,
 				});
 			}
-			rels["!id"][y.Id] = rel;
+			Object.defineProperty(rels["!id"], y.Id, {
+				value: rel,
+				writable: true,
+				enumerable: true,
+				configurable: true,
+			});
 		}
 	}
 	return rels;

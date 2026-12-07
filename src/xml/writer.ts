@@ -23,7 +23,7 @@ export function writeXmlTag(tagName: string, content: string): string {
  * @param attributes - attribute name/value pairs
  * @returns a string of ` key="value"` segments (with leading spaces)
  */
-function formatXmlAttributes(attributes: Record<string, string>): string {
+function formatXmlAttributes(attributes: Record<string, string | number | boolean>): string {
 	return Object.keys(attributes)
 		.map((key) => " " + key + '="' + escapeXml(String(attributes[key])) + '"')
 		.join("");
@@ -86,7 +86,7 @@ export function writeHtmlElement(tagName: string, content: string, attributes?: 
 export function writeXmlElement(
 	tagName: string,
 	content?: string | null,
-	attributes?: Record<string, string> | null,
+	attributes?: Record<string, string | number | boolean> | null,
 ): string {
 	return (
 		"<" +

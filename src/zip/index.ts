@@ -484,7 +484,9 @@ export function zipReadString(archive: ZipArchive, path: string): string | null 
  * @param content - String content to encode as UTF-8
  */
 export function zipAddString(archive: ZipArchive, path: string, content: string): void {
-	if (!Object.hasOwn(archive.files, path)) foldedNames.delete(archive);
+	if (!Object.hasOwn(archive.files, path)) {
+		foldedNames.delete(archive);
+	}
 	archive.files[path] = encoder.encode(content);
 }
 

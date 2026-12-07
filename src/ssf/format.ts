@@ -491,7 +491,9 @@ function write_num_exp(fmt: string, val: number): string {
 	const dot = fmt.indexOf(".");
 	const idx = dot === -1 ? 0 : fmt.indexOf("E") - dot - 1;
 	if (/^#+0\.0E\+0$/.test(fmt)) {
-		if (val === 0) return "0.0E+0";
+		if (val === 0) {
+			return "0.0E+0";
+		}
 		const abs = Math.abs(val);
 		const exponent = Number(abs.toExponential().split("e")[1]);
 		let engineeringExponent = Math.floor(exponent / dot) * dot;

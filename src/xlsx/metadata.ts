@@ -37,8 +37,12 @@ export function parseMetadataXml(data: string, _opts?: any): XLMeta {
 	const typesByName = new Map<string, XLMeta["Types"][number]>();
 	for (const tag of scanTags(data)) {
 		if (tag.closing) {
-			if (tag.name === "cellMetadata" || tag.name === "valueMetadata") metatype = 2;
-			if (tag.name === "futureMetadata") lastmeta = undefined;
+			if (tag.name === "cellMetadata" || tag.name === "valueMetadata") {
+				metatype = 2;
+			}
+			if (tag.name === "futureMetadata") {
+				lastmeta = undefined;
+			}
 			continue;
 		}
 		const attrs = parseXmlTag(data.slice(tag.start, tag.end));
@@ -67,7 +71,9 @@ export function parseMetadataXml(data: string, _opts?: any): XLMeta {
 				metatype = tag.selfClosing ? 2 : 0;
 				break;
 			case "rvb":
-				if (lastmeta) (lastmeta.offsets ??= []).push(+attrs.i);
+				if (lastmeta) {
+					(lastmeta.offsets ??= []).push(+attrs.i);
+				}
 				break;
 		}
 	}

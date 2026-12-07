@@ -46,7 +46,9 @@ function isValidXmlCodePoint(codePoint: number): boolean {
 function decodeXmlText(text: string): string {
 	return text
 		.replace(encregex, (entity, hex, decimal) => {
-			if (encodings[entity]) return encodings[entity];
+			if (encodings[entity]) {
+				return encodings[entity];
+			}
 			const codePoint = Number.parseInt(hex || decimal, hex ? 16 : 10);
 			return isValidXmlCodePoint(codePoint) ? String.fromCodePoint(codePoint) : entity;
 		})
@@ -58,14 +60,20 @@ function rawUnescapeXml(text: string): string {
 	let offset = 0;
 	for (;;) {
 		const start = text.indexOf("<![CDATA[", offset);
-		if (start === -1) break;
+		if (start === -1) {
+			break;
+		}
 		const end = text.indexOf("]]>", start + 9);
-		if (end === -1) break;
+		if (end === -1) {
+			break;
+		}
 		chunks.push(decodeXmlText(text.slice(offset, start)), text.slice(start + 9, end));
 		offset = end + 3;
 	}
 	const tail = decodeXmlText(text.slice(offset));
-	if (!chunks.length) return tail;
+	if (!chunks.length) {
+		return tail;
+	}
 	chunks.push(tail);
 	return chunks.join("");
 }

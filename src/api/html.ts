@@ -253,7 +253,9 @@ function buildHtmlRow(
 			// Wrap in an anchor tag if the cell has a non-internal hyperlink,
 			// filtering out unsafe URI schemes unless sanitization is disabled.
 			const target = cell.l?.Target;
-			if (typeof target === "string") outputBudget.check("HTML hyperlink character", target.length);
+			if (typeof target === "string") {
+				outputBudget.check("HTML hyperlink character", target.length);
+			}
 			if (
 				typeof target === "string" &&
 				(target || "#").charAt(0) !== "#" &&
@@ -360,9 +362,13 @@ function stripTags(s: string): string {
 	let offset = 0;
 	for (;;) {
 		const start = s.indexOf("<", offset);
-		if (start === -1) break;
+		if (start === -1) {
+			break;
+		}
 		const end = s.indexOf(">", start + 1);
-		if (end === -1) break;
+		if (end === -1) {
+			break;
+		}
 		chunks.push(s.slice(offset, start));
 		offset = end + 1;
 	}
@@ -420,11 +426,15 @@ function extractHtmlRows(tableBody: string, rowLimit: number): HtmlTableRow[] {
 			const body = tableBody.slice(section.contentStart, section.contentEnd);
 			for (const row of scanElements(body, "tr", true)) {
 				groupRows.push(body.slice(row.contentStart, row.contentEnd));
-				if (rows.length + groupRows.length >= rowLimit) break;
+				if (rows.length + groupRows.length >= rowLimit) {
+					break;
+				}
 			}
 			flushGroup();
 		}
-		if (rows.length + groupRows.length >= rowLimit) break;
+		if (rows.length + groupRows.length >= rowLimit) {
+			break;
+		}
 	}
 	flushGroup();
 	return rows;

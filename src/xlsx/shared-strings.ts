@@ -291,16 +291,26 @@ function isRichTextChild(name: string, parent: string | undefined): boolean {
 }
 
 function isRichTextAttribute(element: string, attribute: string): boolean {
-	if (element === "t") return attribute === "xml:space";
-	if (element === "rPh") return attribute === "sb" || attribute === "eb";
-	if (element === "phoneticPr") return ["fontId", "type", "alignment"].includes(attribute);
-	if (element === "color") return ["auto", "rgb", "indexed", "theme", "tint"].includes(attribute);
+	if (element === "t") {
+		return attribute === "xml:space";
+	}
+	if (element === "rPh") {
+		return attribute === "sb" || attribute === "eb";
+	}
+	if (element === "phoneticPr") {
+		return ["fontId", "type", "alignment"].includes(attribute);
+	}
+	if (element === "color") {
+		return ["auto", "rgb", "indexed", "theme", "tint"].includes(attribute);
+	}
 	return runProperties.has(element) && attribute === "val";
 }
 
 /** Rebuild a rich-text fragment from the supported SpreadsheetML elements and attributes. */
 export function safeRichTextXml(xml: unknown, text: string): string | undefined {
-	if (typeof xml !== "string" || !xml) return;
+	if (typeof xml !== "string" || !xml) {
+		return;
+	}
 	const stack: string[] = [];
 	const pieces: string[] = [];
 	const attributes = /\s+([A-Za-z:]+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/y;
@@ -308,35 +318,51 @@ export function safeRichTextXml(xml: unknown, text: string): string | undefined 
 	for (const tag of scanTags(xml)) {
 		const parent = stack.at(-1);
 		const between = xml.slice(offset, tag.start);
-		if (between.includes("<") || (parent !== "t" && between.trim())) return;
+		if (between.includes("<") || (parent !== "t" && between.trim())) {
+			return;
+		}
 		pieces.push(parent === "t" ? escapeXml(unescapeXml(between)) : between);
 		const rawTag = xml.slice(tag.start, tag.end);
 		const nameEnd = rawTag.search(/[\s/>]/);
 		if (tag.closing) {
-			if (stack.pop() !== tag.name || !/^<\/[\w:.-]+\s*>$/.test(rawTag)) return;
+			if (stack.pop() !== tag.name || !/^<\/[\w:.-]+\s*>$/.test(rawTag)) {
+				return;
+			}
 			pieces.push("</" + tag.name + ">");
 		} else {
-			if (!isRichTextChild(tag.name, parent)) return;
+			if (!isRichTextChild(tag.name, parent)) {
+				return;
+			}
 			attributes.lastIndex = nameEnd;
 			const attrs: Record<string, string> = {};
 			let end = nameEnd;
 			let attr: RegExpExecArray | null;
 			while ((attr = attributes.exec(rawTag))) {
 				const [, name, doubleQuoted, singleQuoted] = attr;
-				if (!isRichTextAttribute(tag.name, name) || Object.hasOwn(attrs, name)) return;
+				if (!isRichTextAttribute(tag.name, name) || Object.hasOwn(attrs, name)) {
+					return;
+				}
 				attrs[name] = unescapeXml(doubleQuoted ?? singleQuoted);
 				end = attributes.lastIndex;
 			}
-			if (!/^\s*\/?>$/.test(rawTag.slice(end))) return;
+			if (!/^\s*\/?>$/.test(rawTag.slice(end))) {
+				return;
+			}
 			const element = writeXmlElement(tag.name, null, attrs);
 			pieces.push(tag.selfClosing ? element : element.slice(0, -2) + ">");
-			if (!tag.selfClosing) stack.push(tag.name);
+			if (!tag.selfClosing) {
+				stack.push(tag.name);
+			}
 		}
 		offset = tag.end;
 	}
-	if (stack.length || xml.slice(offset).trim() || !pieces.length) return;
+	if (stack.length || xml.slice(offset).trim() || !pieces.length) {
+		return;
+	}
 	const normalized = pieces.join("");
-	if (parseStringItem(normalized, { cellHTML: false }).t === text) return normalized;
+	if (parseStringItem(normalized, { cellHTML: false }).t === text) {
+		return normalized;
+	}
 }
 
 /**
@@ -354,14 +380,18 @@ export function parseStringItem(x: string, opts?: SstParseOptions): XLString {
 	if (text && !x.slice(0, text.start).trim()) {
 		result.t = unescapeXml(x.slice(text.contentStart, text.contentEnd), true);
 		result.r = x;
-		if (html) result.h = escapeHtml(result.t);
+		if (html) {
+			result.h = escapeHtml(result.t);
+		}
 	} else if (firstElement(x, "r")) {
 		result.r = x;
 		const stripped = removeElements(x, "rPh");
 		result.t = Array.from(scanElements(stripped, "t"), (element) =>
 			unescapeXml(stripped.slice(element.contentStart, element.contentEnd), true),
 		).join("");
-		if (html) result.h = richTextToHtml(parseRichTextRuns(stripped, opts));
+		if (html) {
+			result.h = richTextToHtml(parseRichTextRuns(stripped, opts));
+		}
 	} else {
 		result.t = "";
 	}
@@ -386,7 +416,9 @@ export function parseSstXml(data: string, opts?: SstParseOptions): SST {
 	assertXmlPartLimits("sharedStrings.xml", data, opts);
 
 	for (const sst of scanTags(data)) {
-		if (sst.name !== "sst" || sst.closing) continue;
+		if (sst.name !== "sst" || sst.closing) {
+			continue;
+		}
 		const body = sst.selfClosing ? "" : data.slice(sst.end);
 		const maxSharedStringItems = xmlOptionLimit(
 			opts?.maxSharedStringItems,
@@ -445,7 +477,7 @@ export function writeSstXml(sst: SST, opts: { bookSST?: boolean; outputBudget?: 
 			),
 		);
 		let sitag = "<si>";
-		const richText = safeRichTextXml(entry.r, String(entry.t ?? ""));
+		const richText = safeRichTextXml(entry.r, entry.t ?? "");
 		if (richText !== undefined) {
 			sitag += richText;
 		} else {

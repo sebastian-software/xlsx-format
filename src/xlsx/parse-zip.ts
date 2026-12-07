@@ -68,7 +68,9 @@ function getZipString(
 	opts?: ReadOptions & { xmlReadBudget?: WorksheetCellBudget },
 ): string | null {
 	const entry = resolveZipPath(zip, path);
-	if (entry !== null) opts?.xmlReadBudget?.charge("workbook XML byte", zip.files[entry].byteLength);
+	if (entry !== null) {
+		opts?.xmlReadBudget?.charge("workbook XML byte", zip.files[entry].byteLength);
+	}
 	const p = entry === null ? null : zipReadString(zip, entry);
 	if (p == null && !safe) {
 		throw new XlsxError("NOT_FOUND", "Could not find " + path);
@@ -189,12 +191,18 @@ function parse_sheet(
 		const seenParts = new Set<string>();
 
 		for (const rel of Object.values(relationships["!id"])) {
-			if (rel.Type !== RELTYPE.CMNT && rel.Type !== RELTYPE.TCMNT) continue;
+			if (rel.Type !== RELTYPE.CMNT && rel.Type !== RELTYPE.TCMNT) {
+				continue;
+			}
 			const entry = resolveZipPath(zip, resolve_path(rel.Target, path));
-			if (entry === null || seenParts.has(entry)) continue;
+			if (entry === null || seenParts.has(entry)) {
+				continue;
+			}
 			seenParts.add(entry);
 			const data = getZipData(zip, entry, true, opts);
-			if (!data) continue;
+			if (!data) {
+				continue;
+			}
 			const threaded = rel.Type === RELTYPE.TCMNT;
 			const parsed = threaded ? parseTcmntXml(data, opts) : parseCommentsXml(data, opts);
 			for (const comment of parsed) {
@@ -401,7 +409,12 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 	// Parse people list (for threaded comment author resolution)
 	if ((dir.people || []).length >= 1) {
 		const people = parsePeopleXml(getZipData(zip, stripLeadingSlash(dir.people[0]), true, options) || "");
-		options.authorNames = new Map(people.reverse().map(({ id, name }) => [id, name]));
+		options.authorNames = new Map();
+		for (const { id, name } of people) {
+			if (!options.authorNames.has(id)) {
+				options.authorNames.set(id, name);
+			}
+		}
 	}
 
 	// Map sheet entries to their ZIP paths via workbook relationships
@@ -421,10 +434,13 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 	}
 
 	for (let i = 0; i < props.Worksheets; ++i) {
-		if (requestedSheets && !requestedSheets.has(i) && !requestedSheets.has(props.SheetNames[i].toLowerCase()))
+		if (requestedSheets && !requestedSheets.has(i) && !requestedSheets.has(props.SheetNames[i].toLowerCase())) {
 			continue;
+		}
 		const relation = wbrelsArr?.[i];
-		if (relation && relation[2] !== "sheet") continue;
+		if (relation && relation[2] !== "sheet") {
+			continue;
+		}
 		let path: string;
 		if (relation) {
 			const target = relation[1];
@@ -436,8 +452,12 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 			path = ("xl/worksheets/sheet" + (i + 1 - nmode) + ".xml").replace(/sheet0\./, "sheet.");
 		}
 		const part = resolveZipPath(zip, path);
-		if (part === null) throw new XlsxError("NOT_FOUND", "Could not find " + path);
-		if (parsedSheets.has(part)) throw new XlsxError("DUPLICATE", "Duplicate worksheet part " + part);
+		if (part === null) {
+			throw new XlsxError("NOT_FOUND", "Could not find " + path);
+		}
+		if (parsedSheets.has(part)) {
+			throw new XlsxError("DUPLICATE", "Duplicate worksheet part " + part);
+		}
 		parsedSheets.add(part);
 
 		// Derive the per-sheet .rels path from the sheet path

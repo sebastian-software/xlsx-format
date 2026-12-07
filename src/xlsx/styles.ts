@@ -7,7 +7,6 @@ import {
 import { elementText, firstElement, scanElements, scanTags } from "../xml/scan.js";
 import type {
 	WorkBook,
-	WorkSheet,
 	CellObject,
 	CellStyle,
 	StyleColor,
@@ -242,7 +241,9 @@ function getOrAdd<T>(items: T[], seen: Map<string, number>, value: T): number {
 
 const builtinNumFmtIds = new Map<string, number>();
 for (const [id, format] of Object.entries(builtinFormatTable)) {
-	if (!builtinNumFmtIds.has(format)) builtinNumFmtIds.set(format, Number(id));
+	if (!builtinNumFmtIds.has(format)) {
+		builtinNumFmtIds.set(format, Number(id));
+	}
 }
 
 export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
@@ -271,12 +272,20 @@ export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
 		"maxWorkbookCells",
 	);
 	const getNumFmtId = (format: string | number | undefined): number => {
-		if (format == null) return 0;
-		if (typeof format === "number") return format;
+		if (format == null) {
+			return 0;
+		}
+		if (typeof format === "number") {
+			return format;
+		}
 		assertNumberFormatLength(format);
 		const known = builtinNumFmtIds.get(format) ?? customNumFmts.get(format);
-		if (known !== undefined) return known;
-		while (builtinFormatTable[nextNumFmtId]) ++nextNumFmtId;
+		if (known !== undefined) {
+			return known;
+		}
+		while (builtinFormatTable[nextNumFmtId]) {
+			++nextNumFmtId;
+		}
 		const id = nextNumFmtId++;
 		customNumFmts.set(format, id);
 		registry.numFmts.set(id, format);
@@ -297,7 +306,9 @@ export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
 		for (const { cell } of worksheetCells(ws)) {
 			sheetBudget.charge("worksheet style cell", 1);
 			const normalized = normalizeCellStyle(cell, opts);
-			if (!normalized) continue;
+			if (!normalized) {
+				continue;
+			}
 			const fontId = normalized.font ? getOrAdd(registry.fonts, fontIds, normalized.font) : 0;
 			const fillId = normalized.fill ? getOrAdd(registry.fills, fillIds, normalized.fill) : 0;
 			const borderId = normalized.border ? getOrAdd(registry.borders, borderIds, normalized.border) : 0;
@@ -338,9 +349,13 @@ export function getCellStyleIndex(opts: any, cell: CellObject): number | undefin
  */
 function parseNumberFormats(data: string, styles: StylesData, opts: any): void {
 	for (const tag of scanTags(data)) {
-		if (tag.name !== "numFmt" || tag.closing) continue;
+		if (tag.name !== "numFmt" || tag.closing) {
+			continue;
+		}
 		const attrs = parseXmlTag(data.slice(tag.start, tag.end), undefined, undefined, opts);
-		if (attrs.formatCode == null || !/^\d{1,10}$/.test(attrs.numFmtId ?? "")) continue;
+		if (attrs.formatCode == null || !/^\d{1,10}$/.test(attrs.numFmtId ?? "")) {
+			continue;
+		}
 		const format = unescapeXml(attrs.formatCode);
 		assertNumberFormatLength(format);
 		styles.NumberFmt[Number(attrs.numFmtId)] = format;
@@ -410,7 +425,9 @@ function parseFills(t: string, styles: StylesData): void {
 
 function parseBorderSide(borderXml: string, side: "top" | "right" | "bottom" | "left"): CellBorderSide | undefined {
 	const match = firstElement(borderXml, side);
-	if (!match) return undefined;
+	if (!match) {
+		return undefined;
+	}
 	const tag = parseXmlTag(borderXml.slice(match.start, match.contentStart));
 	if (tag.style !== "thin" && tag.style !== "medium") {
 		return undefined;
@@ -442,10 +459,14 @@ function parseCellFormats(t: string, styles: StylesData): void {
 	let xf: CellXfEntry | null = null;
 	for (const tag of scanTags(t)) {
 		if (tag.closing) {
-			if (tag.name === "xf") xf = null;
+			if (tag.name === "xf") {
+				xf = null;
+			}
 			continue;
 		}
-		if (tag.name !== "xf" && tag.name !== "alignment") continue;
+		if (tag.name !== "xf" && tag.name !== "alignment") {
+			continue;
+		}
 		const parsedTag = parseXmlTag(t.slice(tag.start, tag.end));
 		switch (tag.name) {
 			case "xf":
@@ -472,7 +493,9 @@ function parseCellFormats(t: string, styles: StylesData): void {
 					xf.applyAlignment = parsedTag.applyAlignment === "1";
 				}
 				styles.CellXf.push(xf);
-				if (tag.selfClosing) xf = null;
+				if (tag.selfClosing) {
+					xf = null;
+				}
 				break;
 			case "alignment":
 				if (xf) {

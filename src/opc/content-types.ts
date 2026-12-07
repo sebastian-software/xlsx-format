@@ -163,7 +163,9 @@ export function parseContentTypes(data: string | null | undefined, opts?: XmlLim
 	}
 	const ctext: Record<string, string> = {};
 	for (const tag of scanTags(data)) {
-		if (tag.closing) continue;
+		if (tag.closing) {
+			continue;
+		}
 		const x = data.slice(tag.start, tag.end);
 		const y = parseXmlTag(x, undefined, undefined, opts);
 		// Strip namespace prefix from tag name for uniform matching
@@ -176,7 +178,9 @@ export function parseContentTypes(data: string | null | undefined, opts?: XmlLim
 				break;
 			case "<Default":
 				// Map file extension (lowercased) to its content type
-				if (y.Extension != null) ctext[y.Extension.toLowerCase()] = y.ContentType;
+				if (y.Extension != null) {
+					ctext[y.Extension.toLowerCase()] = y.ContentType;
+				}
 				break;
 			case "<Override":
 				// Classify the part into the correct category based on its content type
