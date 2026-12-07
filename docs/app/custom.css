@@ -8,94 +8,54 @@
 
 /* ----------------------------------------------------------------
    Tokens — light
+   Ardo 6.9 JSX theming (<ArdoRoot theme={SITE_THEME}>) owns the
+   base --ardo-color-* and --ardo-font-* palette; these --xf-*
+   tokens extend the Living Worksheet surface layer on top.
    ---------------------------------------------------------------- */
 
 :root {
-	--xf-brand-hue: 162;
-	--xf-accent-hue: 79;
-	--xf-chrome-hue: 172;
-
-	/* Brand (committed — Sebastian Software green), kept across themes */
-	--ardo-hue-brand: var(--xf-brand-hue);
-	--ardo-hue-accent: var(--xf-accent-hue);
-	--ardo-hue-neutral: var(--xf-chrome-hue);
-	--ardo-color-brand: oklch(0.52 0.13 162);
-	--ardo-color-brandLight: oklch(0.64 0.13 158);
-	--ardo-color-brandDark: oklch(0.4 0.115 165);
-	--ardo-color-brandSubtle: oklch(0.95 0.035 162);
-	--ardo-color-brandGradient: linear-gradient(135deg, oklch(0.52 0.13 162) 0%, oklch(0.64 0.13 158) 100%);
-	--ardo-color-brandInk: oklch(0.99 0.01 162);
-	--ardo-color-ring: oklch(0.52 0.13 162 / 0.38);
-	--ardo-color-accent: oklch(0.5 0.11 64);
-	--ardo-color-accentLight: oklch(0.76 0.155 79);
-	--ardo-color-accentDark: oklch(0.42 0.095 64);
-	--ardo-color-accentSubtle: oklch(0.95 0.05 86);
-
-	/* ----- One knob for ardo's neutral tint -----
-	   ardo bakes its brand hue (default 356 = magenta) into every neutral token,
-	   so there is no single ardo variable to redefine. We rebuild the neutral
-	   ramp ourselves from ONE hue: change --xf-chrome-hue and the header,
-	   sidebar, prose surfaces, borders, and the footer strip all follow.
-	   L/C values are ardo's own, so the light/dark hierarchy is unchanged. */
-	--ardo-color-bg: oklch(0.992 0.0015 var(--xf-chrome-hue));
-	--ardo-color-bgSoft: oklch(0.975 0.003 var(--xf-chrome-hue));
-	--ardo-color-bgMute: oklch(0.955 0.004 var(--xf-chrome-hue));
-	--ardo-color-bgAlt: oklch(0.935 0.005 var(--xf-chrome-hue));
-	--ardo-color-border: oklch(0.88 0.005 var(--xf-chrome-hue));
-	--ardo-color-borderLight: oklch(0.925 0.003 var(--xf-chrome-hue));
-	--ardo-color-divider: oklch(0.89 0.004 var(--xf-chrome-hue));
-	--ardo-color-sidebarBg: oklch(0.965 0.004 var(--xf-chrome-hue));
-	--ardo-color-sidebarRailBg: oklch(0.94 0.008 var(--xf-chrome-hue));
-	--ardo-color-sidebarBorder: oklch(0.885 0.005 var(--xf-chrome-hue));
-	--ardo-color-headerBg: oklch(0.992 0.006 var(--xf-chrome-hue) / 0.86);
-	--ardo-color-heroWash:
-		radial-gradient(90rem 42rem at 50% -12rem, oklch(0.91 0.055 var(--xf-brand-hue) / 0.58) 0%, transparent 62%),
-		radial-gradient(64rem 36rem at 84% -8rem, oklch(0.92 0.04 var(--xf-accent-hue) / 0.38) 0%, transparent 58%),
-		linear-gradient(180deg, oklch(0.978 0.006 var(--xf-chrome-hue)) 0%, oklch(0.992 0.0015 var(--xf-chrome-hue)) 100%);
-	--ardo-color-heroGrid: radial-gradient(circle at 1px 1px, oklch(0.52 0.13 var(--xf-brand-hue) / 0.16) 1px, transparent 1.5px);
-	--ardo-color-text: oklch(0.17 0.008 var(--xf-chrome-hue));
-	--ardo-color-textLight: oklch(0.4 0.007 var(--xf-chrome-hue));
-	--ardo-color-textLighter: oklch(0.55 0.007 var(--xf-chrome-hue));
-
-	/* Project surfaces — cool, paper-like off-white, NOT cream */
+	/* Project surfaces — cool, paper-like off-white */
 	--xf-bg: oklch(0.986 0.004 170);
 	--xf-surface: oklch(0.997 0.0015 170);
-	--xf-surface-2: oklch(0.965 0.006 172);
-	--xf-ink: oklch(0.23 0.022 178);
-	--xf-ink-soft: oklch(0.36 0.022 176);
-	--xf-muted: oklch(0.47 0.02 176);
+	--xf-surface-2: oklch(0.962 0.007 172);
+	--xf-ink: oklch(0.21 0.022 178);
+	--xf-ink-soft: oklch(0.35 0.022 176);
+	--xf-muted: oklch(0.46 0.02 176);
 	--xf-line: oklch(0.885 0.012 172);
-	--xf-line-strong: oklch(0.8 0.016 172);
+	--xf-line-strong: oklch(0.795 0.016 172);
 
-	--xf-brand: var(--ardo-color-brand);
-	--xf-brand-deep: oklch(0.36 0.1 166);
-	--xf-brand-tint: oklch(0.95 0.035 162);
+	--xf-brand: oklch(0.51 0.132 162);
+	--xf-brand-bright: oklch(0.62 0.14 158);
+	--xf-brand-deep: oklch(0.35 0.105 166);
+	--xf-brand-tint: oklch(0.945 0.038 162);
 
 	--xf-accent: oklch(0.76 0.155 79);
-	--xf-accent-deep: oklch(0.5 0.11 64);
+	--xf-accent-deep: oklch(0.49 0.11 64);
 	--xf-accent-tint: oklch(0.95 0.05 86);
 
 	--xf-neg: oklch(0.54 0.18 27);
 
 	/* Dark "ink" sections for drama */
-	--xf-night: oklch(0.21 0.03 174);
-	--xf-night-2: oklch(0.26 0.034 174);
-	--xf-night-line: oklch(0.36 0.03 172);
-	--xf-night-text: oklch(0.93 0.018 150);
-	--xf-night-muted: oklch(0.74 0.025 155);
+	--xf-night: oklch(0.195 0.03 175);
+	--xf-night-2: oklch(0.25 0.034 174);
+	--xf-night-line: oklch(0.35 0.03 172);
+	--xf-night-text: oklch(0.94 0.016 150);
+	--xf-night-muted: oklch(0.75 0.024 155);
 
 	/* Code panel */
-	--xf-code-bg: oklch(0.2 0.03 178);
-	--xf-code-text: oklch(0.9 0.02 150);
-	--xf-code-str: oklch(0.83 0.13 82);
-	--xf-code-kw: oklch(0.78 0.13 158);
-	--xf-code-op: oklch(0.7 0.03 160);
+	--xf-code-bg: oklch(0.185 0.028 178);
+	--xf-code-text: oklch(0.91 0.018 150);
+	--xf-code-str: oklch(0.84 0.135 82);
+	--xf-code-kw: oklch(0.78 0.135 158);
+	--xf-code-fn: oklch(0.86 0.09 195);
+	--xf-code-op: oklch(0.72 0.03 160);
+	--xf-code-cmt: oklch(0.64 0.025 165);
 
-	--xf-shadow-sm: 0 2px 8px oklch(0.23 0.022 178 / 0.06);
-	--xf-shadow-md: 0 14px 40px oklch(0.23 0.04 178 / 0.1);
-	--xf-shadow-lg: 0 32px 80px oklch(0.23 0.05 178 / 0.16);
+	--xf-shadow-sm: 0 2px 8px oklch(0.21 0.022 178 / 0.06);
+	--xf-shadow-md: 0 14px 40px oklch(0.21 0.04 178 / 0.1);
+	--xf-shadow-lg: 0 32px 80px oklch(0.21 0.05 178 / 0.16);
 
-	--xf-grid-line: oklch(0.52 0.13 162 / 0.09);
+	--xf-grid-line: oklch(0.51 0.132 162 / 0.085);
 
 	--xf-font-display: "Archivo", system-ui, sans-serif;
 	--xf-font-body: "Archivo", system-ui, sans-serif;
@@ -104,86 +64,46 @@
 	--xf-ease: cubic-bezier(0.16, 1, 0.3, 1);
 	--xf-maxw: 78rem;
 
-	/* Make ardo chrome (header, sidebar, prose) share the new type */
-	--ardo-font-family: "Archivo", system-ui, sans-serif;
-	--ardo-font-familyHeading: "Archivo", system-ui, sans-serif;
-	--ardo-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-
 	--xlsx-docs-footer-bg: oklch(0.965 0.014 168);
 }
 
 .dark {
-	--ardo-hue-brand: var(--xf-brand-hue);
-	--ardo-hue-accent: var(--xf-accent-hue);
-	--ardo-hue-neutral: var(--xf-chrome-hue);
-	--ardo-color-brand: oklch(0.74 0.12 158);
-	--ardo-color-brandLight: oklch(0.83 0.1 152);
-	--ardo-color-brandDark: oklch(0.6 0.13 162);
-	--ardo-color-brandSubtle: oklch(0.27 0.05 162);
-	--ardo-color-brandGradient: linear-gradient(135deg, oklch(0.74 0.12 158) 0%, oklch(0.83 0.1 152) 100%);
-	--ardo-color-brandInk: oklch(0.16 0.055 162);
-	--ardo-color-ring: oklch(0.74 0.12 158 / 0.5);
-	--ardo-color-accent: oklch(0.81 0.15 82);
-	--ardo-color-accentLight: oklch(0.88 0.13 84);
-	--ardo-color-accentDark: oklch(0.66 0.13 76);
-	--ardo-color-accentSubtle: oklch(0.3 0.06 80);
-
-	/* Same --xf-chrome-hue knob (inherited from :root), ardo's dark L/C ramp. */
-	--ardo-color-bg: oklch(0.155 0.008 var(--xf-chrome-hue));
-	--ardo-color-bgSoft: oklch(0.195 0.009 var(--xf-chrome-hue));
-	--ardo-color-bgMute: oklch(0.255 0.01 var(--xf-chrome-hue));
-	--ardo-color-bgAlt: oklch(0.33 0.01 var(--xf-chrome-hue));
-	--ardo-color-border: oklch(0.285 0.011 var(--xf-chrome-hue));
-	--ardo-color-borderLight: oklch(0.35 0.01 var(--xf-chrome-hue));
-	--ardo-color-divider: oklch(0.29 0.01 var(--xf-chrome-hue));
-	--ardo-color-sidebarBg: oklch(0.13 0.008 var(--xf-chrome-hue));
-	--ardo-color-sidebarRailBg: oklch(0.105 0.012 var(--xf-chrome-hue));
-	--ardo-color-sidebarBorder: oklch(0.265 0.011 var(--xf-chrome-hue));
-	--ardo-color-headerBg: oklch(0.155 0.012 var(--xf-chrome-hue) / 0.84);
-	--ardo-color-heroWash:
-		radial-gradient(90rem 42rem at 50% -12rem, oklch(0.34 0.08 var(--xf-brand-hue) / 0.54) 0%, transparent 62%),
-		radial-gradient(64rem 36rem at 84% -8rem, oklch(0.32 0.06 var(--xf-accent-hue) / 0.38) 0%, transparent 58%),
-		linear-gradient(180deg, oklch(0.175 0.012 var(--xf-chrome-hue)) 0%, oklch(0.155 0.008 var(--xf-chrome-hue)) 100%);
-	--ardo-color-heroGrid: radial-gradient(circle at 1px 1px, oklch(0.74 0.12 var(--xf-brand-hue) / 0.14) 1px, transparent 1.5px);
-	--ardo-color-text: oklch(0.94 0.004 var(--xf-chrome-hue));
-	--ardo-color-textLight: oklch(0.72 0.007 var(--xf-chrome-hue));
-	--ardo-color-textLighter: oklch(0.56 0.005 var(--xf-chrome-hue));
-
-	--xf-bg: oklch(0.17 0.022 178);
-	--xf-surface: oklch(0.215 0.025 178);
-	--xf-surface-2: oklch(0.25 0.026 178);
-	--xf-ink: oklch(0.95 0.012 150);
-	--xf-ink-soft: oklch(0.82 0.02 152);
+	--xf-bg: oklch(0.16 0.02 178);
+	--xf-surface: oklch(0.205 0.024 178);
+	--xf-surface-2: oklch(0.245 0.026 178);
+	--xf-ink: oklch(0.955 0.01 150);
+	--xf-ink-soft: oklch(0.83 0.018 152);
 	--xf-muted: oklch(0.73 0.022 155);
-	--xf-line: oklch(0.32 0.022 174);
-	--xf-line-strong: oklch(0.42 0.025 174);
+	--xf-line: oklch(0.315 0.022 174);
+	--xf-line-strong: oklch(0.415 0.025 174);
 
-	--xf-brand: oklch(0.76 0.13 158);
-	--xf-brand-deep: oklch(0.83 0.1 152);
-	--xf-brand-tint: oklch(0.28 0.05 164);
+	--xf-brand: oklch(0.75 0.13 158);
+	--xf-brand-bright: oklch(0.82 0.12 154);
+	--xf-brand-deep: oklch(0.84 0.1 152);
+	--xf-brand-tint: oklch(0.27 0.05 164);
 
 	--xf-accent: oklch(0.81 0.15 82);
-	--xf-accent-deep: oklch(0.85 0.13 84);
+	--xf-accent-deep: oklch(0.86 0.13 84);
 	--xf-accent-tint: oklch(0.3 0.06 80);
 
 	--xf-neg: oklch(0.72 0.16 30);
 
-	--xf-night: oklch(0.13 0.022 180);
-	--xf-night-2: oklch(0.18 0.026 180);
+	--xf-night: oklch(0.125 0.022 180);
+	--xf-night-2: oklch(0.175 0.026 180);
 	--xf-night-line: oklch(0.3 0.03 176);
-	--xf-night-text: oklch(0.92 0.02 150);
-	--xf-night-muted: oklch(0.72 0.025 155);
+	--xf-night-text: oklch(0.93 0.018 150);
+	--xf-night-muted: oklch(0.73 0.024 155);
 
 	--xf-code-bg: oklch(0.13 0.022 182);
-	--xf-code-text: oklch(0.9 0.022 150);
+	--xf-code-text: oklch(0.91 0.02 150);
 
 	--xf-shadow-sm: 0 2px 8px oklch(0 0 0 / 0.3);
-	--xf-shadow-md: 0 16px 44px oklch(0 0 0 / 0.4);
-	--xf-shadow-lg: 0 34px 84px oklch(0 0 0 / 0.5);
+	--xf-shadow-md: 0 16px 44px oklch(0 0 0 / 0.42);
+	--xf-shadow-lg: 0 34px 84px oklch(0 0 0 / 0.52);
 
-	--xf-grid-line: oklch(0.74 0.12 158 / 0.1);
+	--xf-grid-line: oklch(0.75 0.13 158 / 0.095);
 
-	--xlsx-docs-footer-bg: oklch(0.2 0.022 182);
+	--xlsx-docs-footer-bg: oklch(0.19 0.022 182);
 }
 
 main footer[class] {
@@ -397,11 +317,20 @@ main footer[class] {
 
 .xf-btn--accent {
 	background: var(--xf-accent);
-	color: oklch(0.24 0.05 60);
+	color: oklch(0.22 0.05 60);
 	box-shadow: 0 12px 30px color-mix(in oklch, var(--xf-accent) 40%, transparent);
 }
 .xf-btn--accent:hover {
 	background: color-mix(in oklch, var(--xf-accent) 90%, white);
+}
+.xf-btn--invert-ghost {
+	background: oklch(1 0 0 / 0.05);
+	border-color: var(--xf-night-line);
+	color: var(--xf-night-text);
+}
+.xf-btn--invert-ghost:hover {
+	border-color: var(--xf-brand);
+	background: oklch(1 0 0 / 0.1);
 }
 
 /* ----------------------------------------------------------------
@@ -411,21 +340,36 @@ main footer[class] {
 .xf-hero {
 	position: relative;
 	display: grid;
-	grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+	grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
 	gap: clamp(2rem, 1rem + 3vw, 4rem);
 	align-items: center;
-	padding-block: clamp(2.5rem, 1.5rem + 4vw, 5rem) clamp(3rem, 2rem + 3vw, 5.5rem);
+	padding-block: clamp(2.5rem, 1.5rem + 4vw, 5.2rem) clamp(3rem, 2rem + 3vw, 5.5rem);
 }
 
 .xf-hero__grid {
 	position: absolute;
 	inset: -4rem -50vw 0;
-	z-index: -1;
+	z-index: -2;
 	background-image:
 		linear-gradient(to right, var(--xf-grid-line) 1px, transparent 1px),
 		linear-gradient(to bottom, var(--xf-grid-line) 1px, transparent 1px);
 	background-size: 2.4rem 2.4rem;
-	mask-image: radial-gradient(120% 90% at 70% 0%, black, transparent 72%);
+	mask-image: radial-gradient(125% 95% at 70% 0%, black, transparent 74%);
+}
+
+.xf-hero__wash {
+	position: absolute;
+	inset: -5rem -50vw -2rem;
+	z-index: -1;
+	background:
+		radial-gradient(52rem 28rem at 76% 12%, oklch(0.68 0.14 162 / 0.13) 0%, transparent 65%),
+		radial-gradient(38rem 22rem at 18% 8%, oklch(0.78 0.14 79 / 0.1) 0%, transparent 62%);
+	pointer-events: none;
+}
+.dark .xf-hero__wash {
+	background:
+		radial-gradient(52rem 28rem at 76% 12%, oklch(0.62 0.14 162 / 0.18) 0%, transparent 65%),
+		radial-gradient(38rem 22rem at 18% 8%, oklch(0.74 0.14 79 / 0.11) 0%, transparent 62%);
 }
 
 .xf-hero__copy {
@@ -499,33 +443,48 @@ main footer[class] {
 	max-width: 40rem;
 	margin-top: 1.4rem;
 	color: var(--xf-muted);
-	font-size: clamp(1.05rem, 0.98rem + 0.4vw, 1.2rem);
+	font-size: clamp(1.04rem, 0.98rem + 0.36vw, 1.18rem);
 	line-height: 1.62;
 	text-wrap: pretty;
+}
+.xf-hero__lead strong {
+	color: var(--xf-ink);
+	font-weight: 660;
 }
 
 .xf-hero__actions {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 0.6rem;
-	margin-top: 1.8rem;
+	gap: 0.65rem;
+	margin-top: 1.85rem;
 }
 
-/* Proof — a strip of spreadsheet cells */
+/* Proof — a strip of spreadsheet cells with coordinates */
 .xf-proof {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	margin-top: 2.6rem;
+	margin-top: 2.4rem;
 	border: 1px solid var(--xf-line-strong);
-	border-radius: 8px;
+	border-radius: 10px;
 	background: var(--xf-surface);
 	box-shadow: var(--xf-shadow-sm);
 	overflow: hidden;
 }
 .xf-proof__cell {
-	padding: 0.95rem 1.1rem;
+	position: relative;
+	padding: 0.95rem 1.15rem;
 	border-top: 1px solid var(--xf-line);
 	border-left: 1px solid var(--xf-line);
+}
+.xf-proof__cell::after {
+	content: attr(data-cell);
+	position: absolute;
+	top: 0.65rem;
+	right: 0.8rem;
+	font-family: var(--xf-font-mono);
+	font-size: 0.64rem;
+	color: var(--xf-line-strong);
+	letter-spacing: 0.04em;
 }
 .xf-proof__cell:nth-child(-n + 2) {
 	border-top: 0;
@@ -536,8 +495,9 @@ main footer[class] {
 .xf-proof dd {
 	font-family: var(--xf-font-display);
 	font-stretch: 110%;
-	font-weight: 750;
-	font-size: 1.4rem;
+	font-weight: 780;
+	font-size: 1.5rem;
+	font-variant-numeric: tabular-nums;
 	line-height: 1;
 	color: var(--xf-brand-deep);
 }
@@ -551,19 +511,36 @@ main footer[class] {
 	font-weight: 500;
 }
 
-/* ---- The money shot: editor → write() → workbook ---- */
+/* ---- Interactive Hero Workbench (ArdoTabs + ArdoCopyButton) ---- */
 
 .xf-shot {
 	position: relative;
 	min-width: 0;
 }
 
+.xf-workbench [role="tablist"] {
+	margin-bottom: 0.65rem;
+	border-bottom-color: var(--xf-line);
+	flex-wrap: wrap;
+}
+.xf-workbench [role="tab"] {
+	font-family: var(--xf-font-mono);
+	font-size: 0.76rem;
+	font-weight: 500;
+}
+.xf-workbench [role="tabpanel"] {
+	padding-top: 0.15rem;
+	min-width: 0;
+	max-width: 100%;
+}
+
 .xf-editor {
 	position: relative;
 	z-index: 2;
 	margin: 0;
+	min-width: 0;
 	border: 1px solid var(--xf-night-line);
-	border-radius: 10px 10px 10px 10px;
+	border-radius: 10px;
 	background: var(--xf-code-bg);
 	box-shadow: var(--xf-shadow-lg);
 	overflow: hidden;
@@ -572,53 +549,77 @@ main footer[class] {
 	display: flex;
 	align-items: center;
 	gap: 0.55rem;
-	padding: 0.65rem 0.9rem;
+	padding: 0.55rem 0.75rem 0.55rem 0.9rem;
 	border-bottom: 1px solid var(--xf-night-line);
 	color: var(--xf-night-muted);
 	font-family: var(--xf-font-mono);
-	font-size: 0.76rem;
+	font-size: 0.74rem;
 }
 .xf-dot {
-	width: 0.62rem;
-	height: 0.62rem;
+	width: 0.6rem;
+	height: 0.6rem;
 	border-radius: 50%;
 	background: var(--xf-accent);
 	box-shadow:
-		1rem 0 0 color-mix(in oklch, var(--xf-night-muted) 40%, transparent),
-		2rem 0 0 color-mix(in oklch, var(--xf-night-muted) 40%, transparent);
-	margin-right: 1.6rem;
+		0.95rem 0 0 color-mix(in oklch, var(--xf-night-muted) 40%, transparent),
+		1.9rem 0 0 color-mix(in oklch, var(--xf-night-muted) 40%, transparent);
+	margin-right: 2.25rem;
+	flex-shrink: 0;
 }
 .xf-editor__name {
 	color: var(--xf-night-text);
 	font-weight: 500;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	min-width: 0;
 }
 .xf-editor__tag {
 	margin-left: auto;
-	padding: 0.1rem 0.45rem;
+	padding: 0.12rem 0.5rem;
 	border-radius: 4px;
-	background: color-mix(in oklch, var(--xf-brand) 26%, transparent);
-	color: oklch(0.9 0.08 158);
+	background: color-mix(in oklch, var(--xf-brand) 24%, transparent);
+	color: oklch(0.91 0.08 158);
 	font-size: 0.68rem;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.xf-editor__copy {
+	display: inline-flex;
+	align-items: center;
+}
+.xf-editor__copy button {
+	position: static !important;
+	padding: 0.22rem 0.45rem !important;
+	border: 1px solid var(--xf-night-line) !important;
+	border-radius: 5px !important;
+	background: oklch(1 0 0 / 0.05) !important;
+	color: var(--xf-night-muted) !important;
+	opacity: 1 !important;
+}
+.xf-editor__copy button:hover {
+	border-color: var(--xf-brand) !important;
+	color: var(--xf-night-text) !important;
 }
 
 .xf-code {
 	margin: 0;
 	padding: 0.85rem 0;
 	font-family: var(--xf-font-mono);
-	font-size: 0.78rem;
-	line-height: 1.75;
+	font-size: 0.77rem;
+	line-height: 1.72;
 	color: var(--xf-code-text);
 	overflow-x: auto;
 }
 .xf-code__row {
 	display: grid;
-	grid-template-columns: 2.4rem 1fr;
+	grid-template-columns: 2.3rem 1fr;
 	min-height: 1.36em;
 }
 .xf-code__ln {
-	color: color-mix(in oklch, var(--xf-night-muted) 55%, transparent);
+	color: color-mix(in oklch, var(--xf-night-muted) 50%, transparent);
 	text-align: right;
-	padding-right: 0.9rem;
+	padding-right: 0.85rem;
 	user-select: none;
 }
 .xf-code__src {
@@ -631,9 +632,36 @@ main footer[class] {
 .xf-code .tok--kw {
 	color: var(--xf-code-kw);
 }
-.xf-code .tok--op,
 .xf-code .tok--fn {
+	color: var(--xf-code-fn);
+}
+.xf-code .tok--op {
 	color: var(--xf-code-op);
+}
+.xf-code .tok--cmt {
+	color: var(--xf-code-cmt);
+	font-style: italic;
+}
+
+.xf-book__meta {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+	color: var(--xf-brand-deep);
+	font-weight: 600;
+}
+.dark .xf-book__meta {
+	color: var(--xf-brand);
+}
+.xf-out-pre {
+	margin: 0;
+	padding: 0.9rem 1rem;
+	font-family: var(--xf-font-mono);
+	font-size: 0.74rem;
+	line-height: 1.65;
+	color: var(--xf-ink-soft);
+	overflow-x: auto;
+	background: var(--xf-surface);
 }
 
 .xf-pipe {
@@ -808,7 +836,228 @@ main footer[class] {
 }
 
 /* ----------------------------------------------------------------
-   WHY / Comparison matrix
+   BENCHMARKS — Interactive ArdoTabs + worksheet speed bars
+   ---------------------------------------------------------------- */
+
+.xf-bench {
+	scroll-margin-top: 5rem;
+}
+.xf-bench__top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 1.25rem;
+}
+.xf-bench__pill {
+	flex-shrink: 0;
+}
+.xf-bench__card {
+	margin-top: 2rem;
+	border: 1px solid var(--xf-line-strong);
+	border-radius: 12px;
+	background: var(--xf-surface);
+	box-shadow: var(--xf-shadow-md);
+	overflow: hidden;
+}
+.xf-bench__card [role="tablist"] {
+	display: flex;
+	flex-wrap: wrap;
+	padding: 0.65rem 1.25rem 0;
+	background: var(--xf-surface-2);
+	border-bottom: 1px solid var(--xf-line);
+	margin: 0;
+}
+.xf-bench__card [role="tab"] {
+	font-family: var(--xf-font-mono);
+	font-size: 0.78rem;
+	font-weight: 600;
+}
+.xf-bench__card [role="tabpanel"] {
+	padding: 0;
+}
+.xf-bench__header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 0.75rem 1.5rem;
+	padding: 1.25rem 1.4rem;
+	border-bottom: 1px solid var(--xf-line);
+}
+.xf-bench__header h3 {
+	font-size: 1.1rem;
+	font-weight: 720;
+	line-height: 1.25;
+}
+.xf-bench__workload {
+	margin-top: 0.25rem;
+	color: var(--xf-muted);
+	font-family: var(--xf-font-mono);
+	font-size: 0.74rem;
+}
+.xf-bench__headline {
+	padding: 0.28rem 0.65rem;
+	border-radius: 6px;
+	background: var(--xf-brand-tint);
+	color: var(--xf-brand-deep);
+	font-family: var(--xf-font-mono);
+	font-size: 0.75rem;
+	font-weight: 600;
+	max-width: 100%;
+	line-height: 1.4;
+}
+.dark .xf-bench__headline {
+	color: var(--xf-brand);
+}
+
+.xf-bars {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+}
+.xf-bar {
+	display: grid;
+	grid-template-columns: 2.3rem minmax(11rem, 15rem) minmax(0, 1fr) 7.2rem;
+	align-items: center;
+	gap: 0.9rem;
+	padding: 0.85rem 1.4rem 0.85rem 0;
+	border-top: 1px solid var(--xf-line);
+	transition: background-color 0.16s var(--xf-ease);
+}
+.xf-bar:first-child {
+	border-top: 0;
+}
+.xf-bar--primary {
+	background: color-mix(in oklch, var(--xf-brand) 6%, var(--xf-surface));
+}
+.xf-bar:hover {
+	background: color-mix(in oklch, var(--xf-brand) 9%, var(--xf-surface));
+}
+.xf-bar__row-num {
+	display: grid;
+	place-items: center;
+	align-self: stretch;
+	margin-block: -0.85rem;
+	border-right: 1px solid var(--xf-line);
+	background: var(--xf-surface-2);
+	color: var(--xf-muted);
+	font-family: var(--xf-font-mono);
+	font-size: 0.68rem;
+}
+.xf-bar--primary .xf-bar__row-num {
+	background: var(--xf-brand);
+	border-right-color: var(--xf-brand);
+	color: oklch(0.99 0.01 150);
+	font-weight: 700;
+}
+.dark .xf-bar--primary .xf-bar__row-num {
+	color: oklch(0.16 0.03 170);
+}
+.xf-bar__meta {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.xf-bar__name {
+	font-weight: 680;
+	font-size: 0.92rem;
+	color: var(--xf-ink);
+	line-height: 1.2;
+}
+.xf-bar--primary .xf-bar__name {
+	color: var(--xf-brand-deep);
+}
+.dark .xf-bar--primary .xf-bar__name {
+	color: var(--xf-brand);
+}
+.xf-bar__detail {
+	margin-top: 0.15rem;
+	color: var(--xf-muted);
+	font-family: var(--xf-font-mono);
+	font-size: 0.7rem;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.xf-bar__track {
+	height: 0.72rem;
+	border-radius: 999px;
+	background: var(--xf-surface-2);
+	border: 1px solid var(--xf-line);
+	overflow: hidden;
+}
+.xf-bar__fill {
+	display: block;
+	height: 100%;
+	border-radius: 999px;
+	transform-origin: left center;
+	transition: width 0.55s var(--xf-ease);
+}
+.xf-bar--primary .xf-bar__fill {
+	background: linear-gradient(90deg, var(--xf-brand) 0%, var(--xf-brand-bright) 100%);
+}
+.xf-bar--secondary .xf-bar__fill {
+	background: color-mix(in oklch, var(--xf-brand) 58%, var(--xf-surface-2));
+}
+.xf-bar--rival .xf-bar__fill {
+	background: color-mix(in oklch, var(--xf-muted) 42%, var(--xf-surface-2));
+}
+.xf-bar__stat {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	font-family: var(--xf-font-mono);
+	font-variant-numeric: tabular-nums;
+	line-height: 1.25;
+}
+.xf-bar__ms {
+	font-size: 0.9rem;
+	font-weight: 700;
+	color: var(--xf-ink);
+}
+.xf-bar--primary .xf-bar__ms {
+	color: var(--xf-brand-deep);
+}
+.dark .xf-bar--primary .xf-bar__ms {
+	color: var(--xf-brand);
+}
+.xf-bar__extra {
+	font-size: 0.68rem;
+	color: var(--xf-muted);
+}
+.xf-bar__extra--win {
+	color: var(--xf-brand-deep);
+	font-weight: 600;
+}
+.dark .xf-bar__extra--win {
+	color: var(--xf-brand);
+}
+
+.xf-bench__foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem 1.5rem;
+	padding: 0.95rem 1.4rem;
+	border-top: 1px solid var(--xf-line);
+	background: var(--xf-surface-2);
+	color: var(--xf-muted);
+	font-size: 0.79rem;
+	line-height: 1.5;
+}
+.xf-bench__foot p {
+	max-width: 68ch;
+}
+.xf-bench__foot code {
+	font-family: var(--xf-font-mono);
+	font-size: 0.88em;
+	color: var(--xf-ink-soft);
+}
+
+/* ----------------------------------------------------------------
+   WHY / Comparison matrix + honest fit guidance
    ---------------------------------------------------------------- */
 
 .xf-why {
@@ -818,15 +1067,58 @@ main footer[class] {
 	align-items: start;
 }
 
+.xf-fit {
+	margin-top: 1.75rem;
+	padding: 1.1rem 1.25rem;
+	border: 1px solid var(--xf-line-strong);
+	border-left: 3px solid var(--xf-accent);
+	border-radius: 8px;
+	background: var(--xf-surface);
+	box-shadow: var(--xf-shadow-sm);
+}
+.xf-fit h3 {
+	font-family: var(--xf-font-mono);
+	font-stretch: 100%;
+	font-size: 0.74rem;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--xf-accent-deep);
+}
+.xf-fit ul {
+	list-style: none;
+	padding: 0;
+	margin-top: 0.65rem;
+	display: grid;
+	gap: 0.45rem;
+}
+.xf-fit li {
+	color: var(--xf-muted);
+	font-size: 0.88rem;
+	line-height: 1.5;
+}
+.xf-fit strong {
+	color: var(--xf-ink);
+	font-weight: 640;
+}
+.xf-fit code {
+	font-family: var(--xf-font-mono);
+	font-size: 0.86em;
+	padding: 0.08em 0.35em;
+	border-radius: 4px;
+	background: var(--xf-surface-2);
+	color: var(--xf-ink);
+}
+
 .xf-matrix {
-	--cols: 1.3fr 1.1fr 1fr 1.05fr;
+	--cols: minmax(9.5rem, 1.3fr) minmax(9.5rem, 1.15fr) minmax(8.5rem, 1fr) minmax(9.5rem, 1.05fr);
 	display: grid;
 	grid-template-columns: var(--cols);
 	border: 1px solid var(--xf-line-strong);
 	border-radius: 10px;
 	background: var(--xf-surface);
 	box-shadow: var(--xf-shadow-md);
-	overflow: hidden;
+	overflow-x: auto;
 	font-size: 0.9rem;
 }
 /* Rows share the matrix's column tracks, so every cell in a column has the
@@ -840,7 +1132,7 @@ main footer[class] {
 .xf-matrix__head > span,
 .xf-matrix__row > span {
 	min-width: 0;
-	overflow-wrap: anywhere;
+	overflow-wrap: break-word;
 }
 .xf-matrix__head {
 	background: var(--xf-night);
@@ -1007,6 +1299,12 @@ main footer[class] {
 	mask-image: radial-gradient(80% 60% at 100% 0%, black, transparent 70%);
 	pointer-events: none;
 }
+.xf-rt__head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+}
 .xf-rt__tag {
 	display: inline-block;
 	padding: 0.2rem 0.6rem;
@@ -1017,7 +1315,18 @@ main footer[class] {
 	font-size: 0.74rem;
 	font-weight: 500;
 }
-.dark .xf-rt__tag {
+.xf-rt__icon {
+	display: grid;
+	place-items: center;
+	width: 2rem;
+	height: 2rem;
+	border-radius: 7px;
+	border: 1px solid var(--xf-line);
+	background: var(--xf-surface-2);
+	color: var(--xf-brand-deep);
+}
+.dark .xf-rt__tag,
+.dark .xf-rt__icon {
 	color: var(--xf-brand);
 }
 .xf-rt h3 {
@@ -1150,32 +1459,81 @@ main footer[class] {
 	font-size: 1.05rem;
 	line-height: 1.6;
 }
+.xf-cta-band__links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.7rem;
+	margin-top: 1.6rem;
+}
 .xf-cta-band__action {
 	display: flex;
 	flex-direction: column;
 	gap: 0.9rem;
-	min-width: min(22rem, 80vw);
+	min-width: min(26rem, 85vw);
 }
-.xf-install {
-	display: flex;
-	align-items: center;
-	gap: 0.6rem;
-	padding: 0.85rem 1rem;
+.xf-pm-wrap {
+	/* Force Ardo's internal dark code surface tokens on the dark CTA band in both themes */
+	--ardo-color-bg: var(--xf-code-bg);
+	--ardo-color-bgSoft: color-mix(in oklch, var(--xf-night-2) 65%, var(--xf-code-bg));
+	--ardo-color-bgMute: var(--xf-night-2);
+	--ardo-color-codeBg: var(--xf-code-bg);
+	--ardo-color-codeBorder: var(--xf-night-line);
+	--ardo-color-border: var(--xf-night-line);
+	--ardo-color-borderLight: var(--xf-night-line);
+	--ardo-color-text: var(--xf-night-text);
+	--ardo-color-textLight: var(--xf-night-muted);
+	--ardo-color-textLighter: var(--xf-night-muted);
+	--ardo-color-brand: var(--xf-brand-bright);
+	--ardo-color-surfaceCard: var(--xf-code-bg);
+	--ardo-color-surfaceInset: var(--xf-night-2);
 	border: 1px solid var(--xf-night-line);
-	border-radius: 8px;
-	background: oklch(1 0 0 / 0.04);
-	font-family: var(--xf-font-mono);
-	font-size: 0.92rem;
-}
-.xf-install__prompt {
-	color: var(--xf-brand);
-	font-weight: 700;
-}
-.xf-install code {
+	border-radius: 10px;
+	background: var(--xf-code-bg);
+	box-shadow: var(--xf-shadow-lg);
+	overflow: hidden;
 	color: var(--xf-night-text);
 }
-.xf-cta-band .xf-btn--accent {
-	width: 100%;
+.xf-pm-wrap > div,
+.xf-pm-wrap [role="tabpanel"],
+.xf-pm-wrap .ardo-shiki {
+	background: var(--xf-code-bg) !important;
+	border: 0 !important;
+	box-shadow: none !important;
+	margin: 0 !important;
+}
+.xf-pm-wrap [role="tablist"] {
+	margin: 0;
+	padding: 0.45rem 0.75rem 0;
+	border-bottom: 1px solid var(--xf-night-line);
+	background: color-mix(in oklch, var(--xf-night-2) 65%, var(--xf-code-bg));
+}
+.xf-pm-wrap [role="tab"] {
+	color: var(--xf-night-muted);
+	font-family: var(--xf-font-mono);
+	font-size: 0.75rem;
+}
+.xf-pm-wrap [role="tab"][aria-selected="true"] {
+	color: var(--xf-brand-bright);
+	border-bottom-color: var(--xf-brand-bright);
+}
+.xf-pm-wrap pre {
+	margin: 0 !important;
+	background: var(--xf-code-bg) !important;
+	color: var(--xf-night-text) !important;
+	font-family: var(--xf-font-mono);
+	font-size: 0.88rem;
+}
+.xf-pm-wrap code {
+	color: var(--xf-night-text) !important;
+}
+.xf-pm-wrap [role="tabpanel"] button {
+	border: 1px solid var(--xf-night-line) !important;
+	background: color-mix(in oklch, var(--xf-night-2) 85%, transparent) !important;
+	color: var(--xf-night-text) !important;
+	opacity: 1 !important;
+}
+.xf-pm-wrap [role="tabpanel"] button:hover {
+	border-color: var(--xf-brand-bright) !important;
 }
 
 /* ----------------------------------------------------------------
@@ -1284,6 +1642,38 @@ main footer[class] {
 	}
 }
 
+@media (max-width: 48rem) {
+	.xf-bar {
+		grid-template-columns: 2rem minmax(0, 1fr) auto;
+		row-gap: 0.55rem;
+		column-gap: 0.75rem;
+		padding: 0.85rem 1rem 0.85rem 0;
+	}
+	.xf-bar__row-num {
+		grid-column: 1;
+		grid-row: 1 / 3;
+	}
+	.xf-bar__meta {
+		grid-column: 2;
+		grid-row: 1;
+	}
+	.xf-bar__stat {
+		grid-column: 3;
+		grid-row: 1;
+		white-space: nowrap;
+	}
+	.xf-bar__track {
+		grid-column: 2 / 4;
+		grid-row: 2;
+	}
+	.xf-bench__header {
+		padding: 1rem;
+	}
+	.xf-bench__foot {
+		padding: 0.9rem 1rem;
+	}
+}
+
 @media (max-width: 40rem) {
 	.xf-hero__actions .xf-btn {
 		flex: 1 1 100%;
@@ -1316,6 +1706,9 @@ main footer[class] {
 	}
 	.xf-cta-band__inner {
 		grid-template-columns: 1fr;
+	}
+	.xf-cta-band__action {
+		min-width: 0;
 	}
 	.xf-matrix {
 		overflow-x: auto;

@@ -6,10 +6,12 @@
 	"scripts": {
 		"dev": "ardo dev",
 		"build": "ardo build",
-		"preview": "ardo preview"
+		"preview": "ardo preview",
+		"check": "ardo check",
+		"lint": "ardo lint"
 	},
 	"dependencies": {
-		"ardo": "^6.6.0",
+		"ardo": "^6.9.1",
 		"lucide-react": "^1.42.0",
 		"react": "^19.3.1",
 		"react-dom": "^19.3.1"

@@ -1,28 +1,50 @@
 ---
 title: Why xlsx-format?
+description: Performance benchmarks, architecture comparison, and full feature support matrix for xlsx-format versus SheetJS, ExcelJS, and write-/read-excel-file.
 ---
 
 # Why xlsx-format?
 
-Most projects just need XLSX. A focused library keeps the bundle and workbook API small while leaving file-system I/O to the host application.
+Most projects just need modern XLSX. A focused, zero-dependency library keeps both your bundle and your runtime latency low while leaving file-system I/O to the host application.
 
-xlsx-format does one thing well: read and write modern Excel files. The result is a library you can actually tree-shake, `await`, and ship to the browser without a separate bundle.
+xlsx-format does one thing well: read, write, convert, and style modern Excel files. You can tree-shake it, `await` it, and ship the exact same ESM module to browsers, Node 22+, and edge runtimes.
+
+## Benchmarks
+
+Measured on Node `v24.23.0` (`darwin arm64`, Apple Silicon), median of 5 runs after 1 warmup run (3 runs for `exceljs` write paths), against identical datasets:
+
+- **Bulk workload:** 20,000 rows × 10 columns (200,000 cells — strings with XML escaping and repetition, numbers, dates) compressed with DEFLATE and shared strings (`988 KB` reference `.xlsx`).
+- **Styled workload:** 5,000 rows × 10 columns (50,000 styled cells — header fill/font/border, zebra row fills, currency formatting; `269 KB` reference `.xlsx`).
+
+| Scenario | **xlsx-format 2.4.6** (`dense` / `sparse`) | **xlsx / SheetJS 0.18.5** (`dense` / `sparse`) | **write-/read-excel-file** (`4.1.7` / `9.3.24`) | **ExcelJS 4.4.0** |
+| --- | --- | --- | --- | --- |
+| **Write 200k cells** (JSON → compressed `.xlsx`) | **172 ms** / 265 ms (`988 KB`) | 382 ms / 384 ms (`2,677 KB`) | 356 ms (`1,325 KB`) | 692 ms (`1,025 KB`) |
+| **Styled write 50k cells** (compressed `.xlsx`) | **65 ms** / 97 ms | — *(no style write in community pkg)* | 180 ms | 310 ms |
+| **Read 200k cells** (`.xlsx` → JSON / rows) | **152 ms** / 296 ms | 283 ms / 421 ms | 179 ms *(2D array)* | 353 ms |
+| **Styled read 50k cells** (`cellStyles + cellDates`) | **59 ms** / 80 ms | 91 ms *(dense)* | — | 109 ms |
+
+Pass `{ dense: true }` to `read()`, `jsonToSheet()`, and `arrayToSheet()` when working with large tables — array-backed dense sheets avoid V8 dictionary-mode property overhead on 100k+ cell keys and deliver the fastest read/write throughput.
 
 ## Comparison
 
-|                     | **xlsx-format 2.4.2**           | **SheetJS 0.18.12**      | **ExcelJS 4.4.0**                |
-| ------------------- | ------------------------------- | ------------------------ | -------------------------------- |
-| **Written in**      | TypeScript (strict)             | JavaScript with typings  | JavaScript with TypeScript types |
-| **Async**           | Promise-based API               | Synchronous public API   | Promise-based selected APIs      |
-| **Module format**   | ESM + CJS                       | ESM + CJS                | CJS + browser build              |
-| **Tree-shakeable**  | Yes                             | Limited                  | Limited                          |
-| **Browser support** | Yes (`read` / `write`)          | Yes (separate bundle)    | Yes (`exceljs.browser.js`)       |
-| **Formats**         | XLSX / XLSM¹ / CSV / TSV / HTML | Many spreadsheet formats | XLSX / CSV                       |
-| **Styled reports**  | Yes                             | Yes                      | Yes                              |
-| **API style**       | Named exports                   | Namespace object         | Class-based                      |
-| **License**         | Apache 2.0                      | Apache 2.0               | MIT                              |
+| | **xlsx-format 2.4.6** | **SheetJS 0.18.5** | **ExcelJS 4.4.0** |
+| --- | --- | --- | --- |
+| **Runtime dependencies** | 0 | 7 | 18+ transitive packages |
+| **Written in** | TypeScript (strict) | JavaScript with typings | JavaScript with TypeScript types |
+| **Async** | Promise-based API | Synchronous public API | Promise-based selected APIs |
+| **Module format** | ESM + CJS | ESM + CJS | CJS + browser build |
+| **Tree-shakeable** | Yes | Limited | Limited |
+| **Browser & Edge support** | Same module (`read` / `write`) | Separate browser bundle | `exceljs.browser.js` |
+| **Formats** | XLSX / XLSM¹ / CSV / TSV / HTML | Many spreadsheet formats (`.xls`, `.xlsb`, `.ods`, …) | XLSX / CSV |
+| **Styled reports** | Yes (typed `cell.s` + helpers) | Pro / community forks | Yes (workbook classes) |
+| **API style** | Named exports | Namespace object | Class-based |
+| **License** | Apache 2.0 | Apache 2.0 (0.18.x) | MIT |
 
-The version labels identify the snapshots used for this orientation table. The [SheetJS package metadata](https://github.com/SheetJS/sheetjs/blob/master/package.json) advertises ESM/CJS entry points and browser bundles. ExcelJS documents its browser build and workbook API in its [browser documentation](https://github.com/exceljs/exceljs#browser).
+### When to choose another library
+
+- **Choose SheetJS** if you must read or write legacy binary formats such as `.xls`, `.xlsb`, `.ods`, or Apple Numbers files.
+- **Choose ExcelJS** if you need streaming writers for multi-million-row exports, embedded charts/images, conditional formatting, or Excel data validation rules.
+- **Choose xlsx-format** when you want fast, zero-dependency, async TypeScript XLSX/CSV/HTML reading, writing, and styled report exports in browsers, Node 22+, and edge runtimes.
 
 ## Feature Support
 
