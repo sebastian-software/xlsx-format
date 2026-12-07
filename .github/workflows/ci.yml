@@ -52,11 +52,6 @@ jobs:
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
             - run: pnpm run test:coverage
-            - uses: codecov/codecov-action@v7
-              if: matrix.node-version == 24
-              with:
-                  token: ${{ secrets.CODECOV_TOKEN }}
-                  files: coverage/coverage-final.json
 
     test-bun:
         name: Test (Bun)
