@@ -376,6 +376,16 @@ export function parseStringItem(x: string, opts?: SstParseOptions): XLString {
 		return { t: "" };
 	}
 
+	if (x.startsWith("<t>") && x.endsWith("</t>") && x.indexOf("<", 3) === x.length - 4) {
+		// Common fast path: plain <t>...</t> without attributes or namespace prefix
+		result.t = unescapeXml(x.slice(3, -4), true);
+		result.r = x;
+		if (html) {
+			result.h = escapeHtml(result.t);
+		}
+		return result;
+	}
+
 	const text = firstElement(x, "t");
 	if (text && !x.slice(0, text.start).trim()) {
 		result.t = unescapeXml(x.slice(text.contentStart, text.contentEnd), true);
@@ -406,14 +416,17 @@ export function parseStringItem(x: string, opts?: SstParseOptions): XLString {
  *
  * @param data - Raw XML string of sharedStrings.xml
  * @param opts - Options controlling HTML generation (cellHTML)
+ * @param skipPartLimitCheck - Internal flag when caller already checked part limits
  * @returns Array of parsed string entries with Count and Unique metadata
  */
-export function parseSstXml(data: string, opts?: SstParseOptions): SST {
+export function parseSstXml(data: string, opts?: SstParseOptions, skipPartLimitCheck?: boolean): SST {
 	const strings: SST = [];
 	if (!data) {
 		return strings;
 	}
-	assertXmlPartLimits("sharedStrings.xml", data, opts);
+	if (!skipPartLimitCheck) {
+		assertXmlPartLimits("sharedStrings.xml", data, opts);
+	}
 
 	for (const sst of scanTags(data)) {
 		if (sst.name !== "sst" || sst.closing) {

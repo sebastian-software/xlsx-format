@@ -1,12 +1,15 @@
-import { worksheetCells } from "../utils/cell.js";
+import { decodeWorksheetCell } from "../utils/cell.js";
 import {
 	DEFAULT_MAX_EXPORT_CELLS,
 	DEFAULT_MAX_WORKBOOK_CELLS,
 	WorksheetCellBudget,
+	XLSX_MAX_COLUMNS,
+	XLSX_MAX_ROWS,
 } from "../utils/worksheet-budget.js";
 import { elementText, firstElement, scanElements, scanTags } from "../xml/scan.js";
 import type {
 	WorkBook,
+	WorkSheet,
 	CellObject,
 	CellStyle,
 	StyleColor,
@@ -47,14 +50,6 @@ export interface CellXfEntry {
 	alignment?: CellAlignment;
 }
 
-interface NormalizedCellStyle {
-	font?: CellFont;
-	fill?: CellFill;
-	border?: CellBorder;
-	alignment?: CellAlignment;
-	numFmt?: string | number;
-}
-
 interface StyleXf {
 	numFmtId: number;
 	fontId: number;
@@ -83,26 +78,39 @@ const DEFAULT_FILL: CellFill = {};
 const GRAY125_FILL: CellFill = { patternType: "solid" };
 const DEFAULT_BORDER: CellBorder = {};
 
-function styleKey(value: unknown): string {
-	if (value == null) {
+function fontKey(font: CellFont): string {
+	return (
+		(font.name ?? "") + "\0" + (font.size ?? "") + "\0" + (font.bold ? "1" : "0") + "\0" + (font.color?.rgb ?? "")
+	);
+}
+
+function fillKey(fill: CellFill): string {
+	return (fill.patternType ?? "") + "\0" + (fill.fgColor?.rgb ?? "");
+}
+
+function borderSideKey(side?: CellBorderSide): string {
+	if (!side) {
 		return "";
 	}
-	if (typeof value !== "object") {
-		return JSON.stringify(value);
-	}
-	if (Array.isArray(value)) {
-		return "[" + value.map(styleKey).join(",") + "]";
-	}
-	const record = value as Record<string, unknown>;
+	return side.style + ":" + (side.color?.rgb ?? "");
+}
+
+function borderKey(border: CellBorder): string {
 	return (
-		"{" +
-		Object.keys(record)
-			.sort()
-			.filter((key) => record[key] !== undefined)
-			.map((key) => JSON.stringify(key) + ":" + styleKey(record[key]))
-			.join(",") +
-		"}"
+		borderSideKey(border.top) +
+		"|" +
+		borderSideKey(border.right) +
+		"|" +
+		borderSideKey(border.bottom) +
+		"|" +
+		borderSideKey(border.left)
 	);
+}
+
+function xfKey(xf: StyleXf): string {
+	const a = xf.alignment;
+	const alignPart = a ? `${a.horizontal ?? ""}|${a.vertical ?? ""}|${a.wrapText ? 1 : 0}` : "";
+	return `${xf.numFmtId}|${xf.fontId}|${xf.fillId}|${xf.borderId}|${xf.applyNumberFormat ? 1 : 0}${xf.applyFont ? 1 : 0}${xf.applyFill ? 1 : 0}${xf.applyBorder ? 1 : 0}${xf.applyAlignment ? 1 : 0}|${alignPart}`;
 }
 
 function normalizeColor(color?: StyleColor, opts?: any): StyleColor | undefined {
@@ -110,11 +118,11 @@ function normalizeColor(color?: StyleColor, opts?: any): StyleColor | undefined 
 	if (!raw) {
 		return undefined;
 	}
-	const normalized = raw.replace(/^#/, "").toUpperCase();
+	const normalized = raw.charCodeAt(0) === 35 ? raw.slice(1).toUpperCase() : raw.toUpperCase();
 	let rgb = "";
-	if (/^[0-9A-F]{6}$/.test(normalized)) {
+	if (normalized.length === 6 && /^[0-9A-F]{6}$/.test(normalized)) {
 		rgb = "FF" + normalized;
-	} else if (/^[0-9A-F]{8}$/.test(normalized)) {
+	} else if (normalized.length === 8 && /^[0-9A-F]{8}$/.test(normalized)) {
 		rgb = normalized;
 	} else {
 		if (opts?.WTF) {
@@ -130,20 +138,25 @@ function normalizeFont(font?: CellFont, opts?: any): CellFont | undefined {
 		return undefined;
 	}
 	const out: CellFont = {};
+	let hasAny = false;
 	if (font.name) {
 		out.name = font.name;
+		hasAny = true;
 	}
 	if (typeof font.size === "number") {
 		out.size = font.size;
+		hasAny = true;
 	}
 	if (font.bold) {
 		out.bold = true;
+		hasAny = true;
 	}
 	const color = normalizeColor(font.color, opts);
 	if (color) {
 		out.color = color;
+		hasAny = true;
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return hasAny ? out : undefined;
 }
 
 function normalizeFill(fill?: CellFill, opts?: any): CellFill | undefined {
@@ -168,6 +181,7 @@ function normalizeBorder(border?: CellBorder, opts?: any): CellBorder | undefine
 		return undefined;
 	}
 	const out: CellBorder = {};
+	let hasAny = false;
 	for (const side of ["top", "right", "bottom", "left"] as const) {
 		const input = border[side];
 		if (!input) {
@@ -181,8 +195,9 @@ function normalizeBorder(border?: CellBorder, opts?: any): CellBorder | undefine
 		}
 		const color = normalizeColor(input.color, opts);
 		out[side] = color ? { style: input.style, color } : { style: input.style };
+		hasAny = true;
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return hasAny ? out : undefined;
 }
 
 function normalizeAlignment(alignment?: CellAlignment, opts?: any): CellAlignment | undefined {
@@ -190,45 +205,27 @@ function normalizeAlignment(alignment?: CellAlignment, opts?: any): CellAlignmen
 		return undefined;
 	}
 	const out: CellAlignment = {};
+	let hasAny = false;
 	if (alignment.horizontal === "left" || alignment.horizontal === "center" || alignment.horizontal === "right") {
 		out.horizontal = alignment.horizontal;
+		hasAny = true;
 	} else if (alignment.horizontal && opts?.WTF) {
 		throw new XlsxError("UNSUPPORTED", "Unsupported horizontal alignment: " + alignment.horizontal);
 	}
 	if (alignment.vertical === "top" || alignment.vertical === "middle" || alignment.vertical === "bottom") {
 		out.vertical = alignment.vertical;
+		hasAny = true;
 	} else if (alignment.vertical && opts?.WTF) {
 		throw new XlsxError("UNSUPPORTED", "Unsupported vertical alignment: " + alignment.vertical);
 	}
 	if (alignment.wrapText) {
 		out.wrapText = true;
+		hasAny = true;
 	}
-	return Object.keys(out).length > 0 ? out : undefined;
+	return hasAny ? out : undefined;
 }
 
-function normalizeCellStyle(cell: CellObject, opts?: any): NormalizedCellStyle | undefined {
-	const style = cell.s;
-	const out: NormalizedCellStyle = {};
-	if (style) {
-		out.font = normalizeFont(style.font, opts);
-		out.fill = normalizeFill(style.fill, opts);
-		out.border = normalizeBorder(style.border, opts);
-		out.alignment = normalizeAlignment(style.alignment, opts);
-		if (style.numFmt != null) {
-			out.numFmt = style.numFmt;
-		}
-	}
-	if (out.numFmt == null && cell.z != null) {
-		out.numFmt = cell.z;
-	}
-	if (out.numFmt == null && cell.XF?.numFmt != null) {
-		out.numFmt = cell.XF.numFmt;
-	}
-	return Object.keys(out).some((key) => (out as any)[key] !== undefined) ? out : undefined;
-}
-
-function getOrAdd<T>(items: T[], seen: Map<string, number>, value: T): number {
-	const key = styleKey(value);
+function getOrAddWithKey<T>(items: T[], seen: Map<string, number>, key: string, value: T): number {
 	const existing = seen.get(key);
 	if (existing != null) {
 		return existing;
@@ -246,6 +243,55 @@ for (const [id, format] of Object.entries(builtinFormatTable)) {
 	}
 }
 
+function eachWorksheetCell(ws: WorkSheet, callback: (cell: CellObject) => void): void {
+	const data = ws["!data"];
+	if (data) {
+		for (const rowKey of Object.keys(data)) {
+			const r = Number(rowKey);
+			if (!Number.isInteger(r) || String(r) !== rowKey || r < 0 || r >= XLSX_MAX_ROWS) {
+				continue;
+			}
+			const row = data[r];
+			if (!row) {
+				continue;
+			}
+			for (const columnKey of Object.keys(row)) {
+				const c = Number(columnKey);
+				if (!Number.isInteger(c) || String(c) !== columnKey || c < 0 || c >= XLSX_MAX_COLUMNS) {
+					continue;
+				}
+				const cell = row[c];
+				if (cell) {
+					callback(cell);
+				}
+			}
+		}
+		return;
+	}
+	for (const key of Object.keys(ws)) {
+		if (key.charCodeAt(0) === 33) {
+			continue;
+		}
+		if (!decodeWorksheetCell(key)) {
+			continue;
+		}
+		const cell = ws[key] as CellObject | undefined;
+		if (cell) {
+			callback(cell);
+		}
+	}
+}
+
+interface CachedStyleParts {
+	hasParts: boolean;
+	fontId: number;
+	fillId: number;
+	borderId: number;
+	alignment?: CellAlignment;
+	numFmt?: string | number;
+	directStyleId?: number;
+}
+
 export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
 	const registry: StyleRegistry = {
 		cellStyleIds: new WeakMap(),
@@ -256,14 +302,16 @@ export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
 		cellXfs: [{ numFmtId: 0, fontId: 0, fillId: 0, borderId: 0 }],
 		hasStyles: false,
 	};
-	const fontIds = new Map<string, number>([[styleKey(DEFAULT_FONT), 0]]);
+	const fontIds = new Map<string, number>([[fontKey(DEFAULT_FONT), 0]]);
 	const fillIds = new Map<string, number>([
-		[styleKey(DEFAULT_FILL), 0],
-		[styleKey(GRAY125_FILL), 1],
+		[fillKey(DEFAULT_FILL), 0],
+		[fillKey(GRAY125_FILL), 1],
 	]);
-	const borderIds = new Map<string, number>([[styleKey(DEFAULT_BORDER), 0]]);
-	const xfIds = new Map<string, number>([[styleKey(registry.cellXfs[0]), 0]]);
+	const borderIds = new Map<string, number>([[borderKey(DEFAULT_BORDER), 0]]);
+	const xfIds = new Map<string, number>([[xfKey(registry.cellXfs[0]), 0]]);
 	const customNumFmts = new Map<string, number>();
+	const styleObjCache = new Map<CellStyle, CachedStyleParts>();
+	const numFmtOnlyStyleIds = new Map<string | number, number>();
 
 	let nextNumFmtId = 164;
 	const workbookBudget = new WorksheetCellBudget(
@@ -292,6 +340,34 @@ export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
 		return id;
 	};
 
+	const resolveXf = (
+		fontId: number,
+		fillId: number,
+		borderId: number,
+		alignment: CellAlignment | undefined,
+		numFmt: string | number | undefined,
+	): number => {
+		const numFmtId = getNumFmtId(numFmt);
+		const xf: StyleXf = { numFmtId, fontId, fillId, borderId };
+		if (numFmtId !== 0) {
+			xf.applyNumberFormat = true;
+		}
+		if (fontId !== 0) {
+			xf.applyFont = true;
+		}
+		if (fillId !== 0) {
+			xf.applyFill = true;
+		}
+		if (borderId !== 0) {
+			xf.applyBorder = true;
+		}
+		if (alignment) {
+			xf.alignment = alignment;
+			xf.applyAlignment = true;
+		}
+		return getOrAddWithKey(registry.cellXfs, xfIds, xfKey(xf), xf);
+	};
+
 	for (const sheetName of wb.SheetNames) {
 		const ws = wb.Sheets[sheetName];
 		if (!ws) {
@@ -303,39 +379,68 @@ export function buildStyleRegistry(wb: WorkBook, opts?: any): StyleRegistry {
 			"maxWorksheetCells",
 			workbookBudget,
 		);
-		for (const { cell } of worksheetCells(ws)) {
+		eachWorksheetCell(ws, (cell) => {
 			sheetBudget.charge("worksheet style cell", 1);
-			const normalized = normalizeCellStyle(cell, opts);
-			if (!normalized) {
-				continue;
+			const style = cell.s;
+			const cellNumFmt = cell.z ?? cell.XF?.numFmt;
+			if (!style) {
+				if (cellNumFmt == null) {
+					return;
+				}
+				let styleId = numFmtOnlyStyleIds.get(cellNumFmt);
+				if (styleId === undefined) {
+					styleId = resolveXf(0, 0, 0, undefined, cellNumFmt);
+					numFmtOnlyStyleIds.set(cellNumFmt, styleId);
+				}
+				registry.cellStyleIds.set(cell, styleId);
+				if (styleId !== 0) {
+					registry.hasStyles = true;
+				}
+				return;
 			}
-			const fontId = normalized.font ? getOrAdd(registry.fonts, fontIds, normalized.font) : 0;
-			const fillId = normalized.fill ? getOrAdd(registry.fills, fillIds, normalized.fill) : 0;
-			const borderId = normalized.border ? getOrAdd(registry.borders, borderIds, normalized.border) : 0;
-			const numFmtId = getNumFmtId(normalized.numFmt);
-			const xf: StyleXf = { numFmtId, fontId, fillId, borderId };
-			if (numFmtId !== 0) {
-				xf.applyNumberFormat = true;
+
+			let cached = styleObjCache.get(style);
+			if (!cached) {
+				const font = normalizeFont(style.font, opts);
+				const fill = normalizeFill(style.fill, opts);
+				const border = normalizeBorder(style.border, opts);
+				const alignment = normalizeAlignment(style.alignment, opts);
+				const numFmt = style.numFmt != null ? style.numFmt : undefined;
+				const hasParts =
+					font !== undefined ||
+					fill !== undefined ||
+					border !== undefined ||
+					alignment !== undefined ||
+					numFmt !== undefined;
+				const fontId = font ? getOrAddWithKey(registry.fonts, fontIds, fontKey(font), font) : 0;
+				const fillId = fill ? getOrAddWithKey(registry.fills, fillIds, fillKey(fill), fill) : 0;
+				const borderId = border ? getOrAddWithKey(registry.borders, borderIds, borderKey(border), border) : 0;
+				cached = {
+					hasParts,
+					fontId,
+					fillId,
+					borderId,
+					alignment,
+					numFmt,
+					directStyleId: hasParts ? resolveXf(fontId, fillId, borderId, alignment, numFmt) : undefined,
+				};
+				styleObjCache.set(style, cached);
 			}
-			if (fontId !== 0) {
-				xf.applyFont = true;
+
+			const effectiveNumFmt = cached.numFmt != null ? cached.numFmt : cellNumFmt;
+			if (!cached.hasParts && effectiveNumFmt == null) {
+				return;
 			}
-			if (fillId !== 0) {
-				xf.applyFill = true;
-			}
-			if (borderId !== 0) {
-				xf.applyBorder = true;
-			}
-			if (normalized.alignment) {
-				xf.alignment = normalized.alignment;
-				xf.applyAlignment = true;
-			}
-			const styleId = getOrAdd(registry.cellXfs, xfIds, xf);
+
+			const styleId =
+				effectiveNumFmt === cached.numFmt && cached.directStyleId !== undefined
+					? cached.directStyleId
+					: resolveXf(cached.fontId, cached.fillId, cached.borderId, cached.alignment, effectiveNumFmt);
 			registry.cellStyleIds.set(cell, styleId);
 			if (styleId !== 0) {
 				registry.hasStyles = true;
 			}
-		}
+		});
 	}
 	return registry;
 }

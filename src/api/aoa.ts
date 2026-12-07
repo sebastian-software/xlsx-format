@@ -1,6 +1,6 @@
 import type { WorkSheet, AOA2SheetOpts, Range, Sheet2JSONOpts } from "../types.js";
 import { XlsxError } from "../errors.js";
-import { decodeCell, encodeRange, safeDecodeRange, getCell, setCell } from "../utils/cell.js";
+import { decodeCell, encodeCol, encodeRange, safeDecodeRange } from "../utils/cell.js";
 import { dateToSerialNumber, localToUtc } from "../utils/date.js";
 import { formatNumber } from "../ssf/format.js";
 import { formatTable } from "../ssf/table.js";
@@ -60,21 +60,41 @@ export function addArrayToSheet(worksheet: WorkSheet | null, data: any[][], opts
 		}
 	}
 
+	const isFreshSheet = worksheet == null;
+	const denseData = dense ? ws["!data"]! : null;
+	const colNames: string[] = [];
+	const getColName = (col: number): string => {
+		let name = colNames[col];
+		if (name === undefined) {
+			name = encodeCol(col);
+			colNames[col] = name;
+		}
+		return name;
+	};
+	const defaultDateFmt = options.dateNF || formatTable[14];
+	const useUtc = !!options.UTC;
+	const useCellDates = !!options.cellDates;
+	const useDate1904 = !!options.date1904;
+	const useNullError = !!options.nullError;
+	const useSheetStubs = !!options.sheetStubs;
+
 	let seen = false;
 	for (let rowIdx = 0; rowIdx < data.length; ++rowIdx) {
-		if (!data[rowIdx]) {
+		const rowData = data[rowIdx];
+		if (!rowData) {
 			continue;
 		}
-		if (!Array.isArray(data[rowIdx])) {
+		if (!Array.isArray(rowData)) {
 			throw new XlsxError("INVALID_ARGUMENT", "arrayToSheet expects an array of arrays");
 		}
 		const targetRow = originRow + rowIdx;
-		const rowData = data[rowIdx];
+		const rowStr = dense ? "" : String(targetRow + 1);
+		let denseRow = dense ? denseData![targetRow] : undefined;
 		for (let colIdx = 0; colIdx < rowData.length; ++colIdx) {
-			if (rowData[colIdx] === undefined) {
+			const rawValue = rowData[colIdx];
+			if (rawValue === undefined) {
 				continue;
 			}
-			let cell: any = { v: rowData[colIdx], t: "" };
 			const targetCol = originCol + colIdx;
 
 			// Expand the tracked range to include this cell
@@ -92,27 +112,24 @@ export function addArrayToSheet(worksheet: WorkSheet | null, data: any[][], opts
 			}
 			seen = true;
 
+			let cell: any;
 			// If the value is a plain object (not an array or Date), treat it as a pre-built cell object
-			if (
-				rowData[colIdx] &&
-				typeof rowData[colIdx] === "object" &&
-				!Array.isArray(rowData[colIdx]) &&
-				!(rowData[colIdx] instanceof Date)
-			) {
-				cell = rowData[colIdx];
+			if (rawValue && typeof rawValue === "object" && !Array.isArray(rawValue) && !(rawValue instanceof Date)) {
+				cell = rawValue;
 			} else {
+				cell = { v: rawValue, t: "" };
 				// Array values encode [value, formula]
 				if (Array.isArray(cell.v)) {
-					cell.f = rowData[colIdx][1];
+					cell.f = rawValue[1];
 					cell.v = cell.v[0];
 				}
 				if (cell.v === null) {
 					if (cell.f) {
 						cell.t = "n";
-					} else if (options.nullError) {
+					} else if (useNullError) {
 						cell.t = "e";
 						cell.v = 0;
-					} else if (!options.sheetStubs) {
+					} else if (!useSheetStubs) {
 						continue;
 					} else {
 						cell.t = "z";
@@ -130,17 +147,17 @@ export function addArrayToSheet(worksheet: WorkSheet | null, data: any[][], opts
 				} else if (typeof cell.v === "boolean") {
 					cell.t = "b";
 				} else if (cell.v instanceof Date) {
-					cell.z = options.dateNF || formatTable[14]; // default short date format
-					if (!options.UTC) {
+					cell.z = defaultDateFmt; // default short date format
+					if (!useUtc) {
 						cell.v = localToUtc(cell.v);
 					}
-					if (options.cellDates) {
+					if (useCellDates) {
 						cell.t = "d";
-						cell.w = formatNumber(cell.z, dateToSerialNumber(cell.v, options.date1904));
+						cell.w = formatNumber(cell.z, dateToSerialNumber(cell.v, useDate1904));
 					} else {
 						// Store dates as serial numbers by default
 						cell.t = "n";
-						cell.v = dateToSerialNumber(cell.v, options.date1904);
+						cell.v = dateToSerialNumber(cell.v, useDate1904);
 						cell.w = formatNumber(cell.z, cell.v);
 					}
 				} else {
@@ -148,12 +165,28 @@ export function addArrayToSheet(worksheet: WorkSheet | null, data: any[][], opts
 				}
 			}
 
-			// Preserve any existing number format from a prior cell at this position
-			const existingCell = getCell(ws, targetRow, targetCol);
-			if (existingCell?.z && !cell.z) {
-				cell.z = existingCell.z;
+			if (dense) {
+				if (!denseRow) {
+					denseRow = [];
+					denseData![targetRow] = denseRow;
+				}
+				if (!isFreshSheet) {
+					const existingCell = denseRow[targetCol];
+					if (existingCell?.z && !cell.z) {
+						cell.z = existingCell.z;
+					}
+				}
+				denseRow[targetCol] = cell;
+			} else {
+				const addr = getColName(targetCol) + rowStr;
+				if (!isFreshSheet) {
+					const existingCell = ws[addr];
+					if (existingCell?.z && !cell.z) {
+						cell.z = existingCell.z;
+					}
+				}
+				ws[addr] = cell;
 			}
-			setCell(ws, targetRow, targetCol, cell);
 		}
 	}
 	// Only write the ref if we actually saw data (sentinel check: 10000000 > max valid column)

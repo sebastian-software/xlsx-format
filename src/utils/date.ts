@@ -1,3 +1,9 @@
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+/** Excel 1900 epoch: 1899-12-30T00:00:00Z */
+const DATE_1900_EPOCH = Date.UTC(1899, 11, 30, 0, 0, 0);
+/** Excel 1904 epoch: 1904-01-01T00:00:00Z */
+const DATE_1904_EPOCH = Date.UTC(1904, 0, 1, 0, 0, 0);
+
 /**
  * Convert a JavaScript Date to an Excel serial date number.
  *
@@ -11,14 +17,7 @@
  * @returns Excel serial date number
  */
 export function dateToSerialNumber(v: Date, date1904?: boolean): number {
-	const epoch = v.getTime();
-	if (date1904) {
-		const date1904Epoch = Date.UTC(1904, 0, 1, 0, 0, 0);
-		return (epoch - date1904Epoch) / (24 * 60 * 60 * 1000);
-	}
-	// Excel epoch: 1899-12-30T00:00:00Z (Dec 30, 1899)
-	const dnthresh = Date.UTC(1899, 11, 30, 0, 0, 0);
-	return (epoch - dnthresh) / (24 * 60 * 60 * 1000);
+	return (v.getTime() - (date1904 ? DATE_1904_EPOCH : DATE_1900_EPOCH)) / MS_PER_DAY;
 }
 
 /**
@@ -33,13 +32,7 @@ export function dateToSerialNumber(v: Date, date1904?: boolean): number {
  * @returns JavaScript Date corresponding to the serial number
  */
 export function serialNumberToDate(v: number, date1904?: boolean): Date {
-	if (date1904) {
-		const date1904Epoch = Date.UTC(1904, 0, 1, 0, 0, 0);
-		return new Date(date1904Epoch + v * 24 * 60 * 60 * 1000);
-	}
-	// Excel epoch: 1899-12-30T00:00:00Z
-	const dnthresh = Date.UTC(1899, 11, 30, 0, 0, 0);
-	return new Date(dnthresh + v * 24 * 60 * 60 * 1000);
+	return new Date((date1904 ? DATE_1904_EPOCH : DATE_1900_EPOCH) + v * MS_PER_DAY);
 }
 
 /**

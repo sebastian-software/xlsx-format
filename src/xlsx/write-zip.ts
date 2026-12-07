@@ -4,8 +4,10 @@ import {
 	DEFAULT_MAX_TEXT_CHARS,
 	DEFAULT_MAX_WORKBOOK_CELLS,
 	WorksheetCellBudget,
+	XLSX_MAX_COLUMNS,
+	XLSX_MAX_ROWS,
 } from "../utils/worksheet-budget.js";
-import type { WorkBook } from "../types.js";
+import type { CellObject, WorkBook, WorkSheet } from "../types.js";
 import type { ZipArchive } from "../zip/index.js";
 import type { Relationships } from "../opc/relationships.js";
 import { zipCreate, zipAddString } from "../zip/index.js";
@@ -23,6 +25,94 @@ import { collectCellComments, writeCommentsXml, writeTcmntXml, writePeopleXml } 
 import { writeVml } from "./vml.js";
 import { writeMetadataXml } from "./metadata.js";
 import { RELS as RELTYPE } from "../xml/namespaces.js";
+
+/**
+ * Single-pass sparse worksheet scanner used during XLSX writing:
+ * simultaneously collects cell comments and buckets cells by [row][col]
+ * using V8's already-internalized Object.keys strings instead of performing
+ * per-cell concatenated-string hash lookups in writeWorksheetXml.
+ */
+function scanSparseWorksheetForWrite(
+	ws: WorkSheet,
+	budget: WorksheetCellBudget,
+): {
+	comments: [string, any[]][];
+	rowBuckets: Map<number, { col: number; cell: CellObject }[]>;
+} {
+	const comments: [string, any[]][] = [];
+	const rowBuckets = new Map<number, { col: number; cell: CellObject }[]>();
+	const keys = Object.keys(ws);
+	for (let i = 0; i < keys.length; ++i) {
+		const ref = keys[i];
+		const len = ref.length;
+		if (len < 2) {
+			continue;
+		}
+		const c0 = ref.charCodeAt(0);
+		if (c0 < 65 || c0 > 90) {
+			continue;
+		}
+		let col = c0 - 64;
+		let j = 1;
+		while (j < len) {
+			const ch = ref.charCodeAt(j);
+			if (ch >= 65 && ch <= 90) {
+				col = 26 * col + (ch - 64);
+				++j;
+			} else {
+				break;
+			}
+		}
+		if (j > 3 || j === len) {
+			continue;
+		}
+		const d0 = ref.charCodeAt(j);
+		if (d0 < 49 || d0 > 57) {
+			continue;
+		}
+		let row = d0 - 48;
+		++j;
+		let valid = true;
+		while (j < len) {
+			const ch = ref.charCodeAt(j);
+			if (ch < 48 || ch > 57) {
+				valid = false;
+				break;
+			}
+			row = 10 * row + (ch - 48);
+			++j;
+		}
+		if (!valid) {
+			continue;
+		}
+		const r = row - 1;
+		const c = col - 1;
+		if (r >= XLSX_MAX_ROWS || c >= XLSX_MAX_COLUMNS) {
+			continue;
+		}
+		const cell = (ws as any)[ref] as CellObject | undefined;
+		if (!cell) {
+			continue;
+		}
+		budget.charge("worksheet comment scan cell", 1);
+		let rowArr = rowBuckets.get(r);
+		if (!rowArr) {
+			rowArr = [];
+			rowBuckets.set(r, rowArr);
+		}
+		rowArr.push({ col: c, cell });
+		const cellComments = (cell as any).c;
+		if (Array.isArray(cellComments) && cellComments.length > 0) {
+			budget.charge("worksheet comment", cellComments.length);
+			const copied: any = cellComments.map((comment: any) => ({ ...comment }));
+			if ((cellComments as any).hidden != null) {
+				copied.hidden = (cellComments as any).hidden;
+			}
+			comments.push([ref, copied]);
+		}
+	}
+	return { comments, rowBuckets };
+}
 
 /**
  * Write a WorkBook to a ZIP archive in XLSX format.
@@ -122,6 +212,7 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 		const wsrels: Relationships = { "!id": {} };
 		const ws = wb.Sheets[wb.SheetNames[rId - 1]];
 		let comments: [string, any[]][] = [];
+		let sparseRowBuckets: Map<number, { col: number; cell: CellObject }[]> | undefined;
 		let needtc = false;
 
 		if (ws) {
@@ -131,7 +222,13 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 				"maxWorksheetCells",
 				commentScanBudget,
 			);
-			comments = collectCellComments(ws, budget);
+			if ((ws as any)["!data"] != null) {
+				comments = collectCellComments(ws, budget);
+			} else {
+				const scanned = scanSparseWorksheetForWrite(ws, budget);
+				comments = scanned.comments;
+				sparseRowBuckets = scanned.rowBuckets;
+			}
 			// Preserve the historical internal staging property as a fallback.
 			if (comments.length === 0 && Array.isArray((ws as any)["!comments"])) {
 				budget.charge("worksheet comment group", (ws as any)["!comments"].length);
@@ -172,7 +269,7 @@ export function writeZipXlsx(wb: WorkBook, opts: any): ZipArchive {
 		}
 
 		filePath = "xl/worksheets/sheet" + rId + ".xml";
-		zipAddString(zip, filePath, writeWorksheetXml(ws || ({} as any), opts, rId - 1, wsrels, wb));
+		zipAddString(zip, filePath, writeWorksheetXml(ws || ({} as any), opts, rId - 1, wsrels, wb, sparseRowBuckets));
 		ct.sheets.push(filePath);
 		addRelationship(opts.wbrels, -1, "worksheets/sheet" + rId + ".xml", RELTYPE.SHEET);
 

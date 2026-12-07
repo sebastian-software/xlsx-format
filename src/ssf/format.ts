@@ -213,7 +213,18 @@ export function parseExcelDateCode(value: number, opts?: any, hijriMode?: boolea
 
 /** Strip trailing zeros after the decimal point (e.g. "1.200" -> "1.2", "3.0" -> "3") */
 function SSF_strip_decimal(o: string): string {
-	return o.indexOf(".") === -1 ? o : o.replace(/(?:\.0*|(\.\d*[1-9])0+)$/, "$1");
+	const dot = o.indexOf(".");
+	if (dot === -1 || o.indexOf("E", dot) !== -1 || o.indexOf("e", dot) !== -1) {
+		return o;
+	}
+	let end = o.length;
+	while (end > dot + 1 && o.charCodeAt(end - 1) === 48) {
+		--end;
+	}
+	if (end === dot + 1) {
+		--end;
+	}
+	return end === o.length ? o : o.slice(0, end);
 }
 
 /** Normalize scientific notation: strip trailing decimal zeros and ensure 2-digit exponent */
@@ -227,6 +238,10 @@ function SSF_normalize_exp(o: string): string {
 /** Format a "small" number (magnitude <= 10^9) in the most compact representation */
 function SSF_small_exp(v: number): string {
 	const w = v < 0 ? 12 : 11;
+	const s = String(v);
+	if (s.length <= w && s.indexOf("e") === -1) {
+		return s;
+	}
 	let o = SSF_strip_decimal(v.toFixed(12));
 	if (o.length <= w) {
 		return o;
@@ -264,6 +279,9 @@ function SSF_general_num(v: number): string {
 		o = v.toPrecision(10 + V);
 	} else if (Math.abs(V) <= 9) {
 		o = SSF_small_exp(v);
+		if (o.indexOf("e") === -1 && o.indexOf("E") === -1) {
+			return o;
+		}
 	} else if (V === 10) {
 		o = v.toFixed(10).substring(0, 12);
 	} else {
@@ -1985,6 +2003,9 @@ function choose_fmt(fmtStr: string, value: any): [number, string] {
  * @returns Formatted string representation
  */
 export function formatNumber(fmt: string | number, value: any, options?: any): string {
+	if (fmt === "General" && typeof value === "number") {
+		return (value | 0) === value ? value.toString(10) : SSF_general_num(value);
+	}
 	if (options == null) {
 		options = {};
 	}

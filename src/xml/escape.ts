@@ -22,11 +22,13 @@ const encregex = /&(?:quot|apos|gt|lt|amp|#(?:x([\da-f]+)|(\d+)));/gi;
 const coderegex = /_x([\da-fA-F]{4})_/g;
 // Matches the leading underscore of literal text that would otherwise be interpreted as an OOXML escape on read.
 const literalCoderegex = /_(?=x[\da-fA-F]{4}_)/g;
-// Matches characters that must be escaped in XML: & < > ' "
-const decregex = /[&<>'"]/g;
-// Matches XML-illegal control characters (U+0000-U+0008, U+000B-U+001F, U+FFFE-U+FFFF)
+
+// Combined single-pass regex for XML special chars and illegal control chars
 // eslint-disable-next-line no-control-regex
-const charegex = /[\u0000-\u0008\u000b-\u001f\uFFFE\uFFFF]/g;
+const xmlEscapeSinglePassRegex = /[&<>'"\u0000-\u0008\u000b-\u001f\uFFFE\uFFFF]/g;
+// Non-global test regex for fast bailout on plain strings
+// eslint-disable-next-line no-control-regex
+const xmlEscapeTestRegex = /[&<>'"\u0000-\u0008\u000b-\u001f\uFFFE\uFFFF]/;
 
 /**
  * Check whether a number is a character allowed by the XML 1.0 Char production.
@@ -44,31 +46,46 @@ function isValidXmlCodePoint(codePoint: number): boolean {
 }
 
 function decodeXmlText(text: string): string {
-	return text
-		.replace(encregex, (entity, hex, decimal) => {
+	const hasEntity = text.indexOf("&") !== -1;
+	const hasCode = text.indexOf("_x") !== -1;
+	if (!hasEntity && !hasCode) {
+		return text;
+	}
+	let out = text;
+	if (hasEntity) {
+		out = out.replace(encregex, (entity, hex, decimal) => {
 			if (encodings[entity]) {
 				return encodings[entity];
 			}
 			const codePoint = Number.parseInt(hex || decimal, hex ? 16 : 10);
 			return isValidXmlCodePoint(codePoint) ? String.fromCodePoint(codePoint) : entity;
-		})
-		.replace(coderegex, (_match, code) => String.fromCharCode(parseInt(code, 16)));
+		});
+	}
+	if (hasCode || out.indexOf("_x") !== -1) {
+		out = out.replace(coderegex, (_match, code) => String.fromCharCode(parseInt(code, 16)));
+	}
+	return out;
 }
 
 function rawUnescapeXml(text: string): string {
+	const firstStart = text.indexOf("<![CDATA[");
+	if (firstStart === -1) {
+		return decodeXmlText(text);
+	}
 	const chunks: string[] = [];
 	let offset = 0;
+	let start = firstStart;
 	for (;;) {
-		const start = text.indexOf("<![CDATA[", offset);
-		if (start === -1) {
-			break;
-		}
 		const end = text.indexOf("]]>", start + 9);
 		if (end === -1) {
 			break;
 		}
 		chunks.push(decodeXmlText(text.slice(offset, start)), text.slice(start + 9, end));
 		offset = end + 3;
+		start = text.indexOf("<![CDATA[", offset);
+		if (start === -1) {
+			break;
+		}
 	}
 	const tail = decodeXmlText(text.slice(offset));
 	if (!chunks.length) {
@@ -86,7 +103,7 @@ function rawUnescapeXml(text: string): string {
  */
 export function unescapeXml(text: string, xlsx?: boolean): string {
 	const out = rawUnescapeXml(text);
-	return xlsx ? out.replace(/\r\n/g, "\n") : out;
+	return xlsx && out.indexOf("\r") !== -1 ? out.replace(/\r\n/g, "\n") : out;
 }
 
 /**
@@ -97,15 +114,22 @@ export function unescapeXml(text: string, xlsx?: boolean): string {
  * @returns XML-safe string
  */
 export function escapeXml(text: string): string {
-	const str = text;
-	return (
-		str
-			.replace(decregex, (char) => XML_ESCAPE_MAP[char])
-			// A literal _xHHHH_ would be decoded as an OOXML escape during a roundtrip.
-			// Escaping its leading underscore as _x005F_ makes the reader decode it once.
-			.replace(literalCoderegex, () => "_x005F_")
-			.replace(charegex, (char) => "_x" + ("000" + char.charCodeAt(0).toString(16)).slice(-4) + "_")
-	);
+	const hasCode = text.indexOf("_x") !== -1;
+	const needsEscape = xmlEscapeTestRegex.test(text);
+	if (!hasCode && !needsEscape) {
+		return text;
+	}
+	// A literal _xHHHH_ would be decoded as an OOXML escape during a roundtrip.
+	// Escaping its leading underscore as _x005F_ before encoding control chars
+	// ensures control-char escapes emitted below are not double-escaped.
+	let str = hasCode ? text.replace(literalCoderegex, "_x005F_") : text;
+	if (needsEscape) {
+		str = str.replace(
+			xmlEscapeSinglePassRegex,
+			(char) => XML_ESCAPE_MAP[char] ?? "_x" + ("000" + char.charCodeAt(0).toString(16)).slice(-4) + "_",
+		);
+	}
+	return str;
 }
 
 /**
@@ -118,9 +142,11 @@ export function escapeXmlTag(text: string): string {
 	return escapeXml(text).replace(/ /g, "_x0020_");
 }
 
-// Matches control characters U+0000-U+001F (all ASCII control chars including tab, newline, etc.)
+// Combined single-pass regex for HTML special characters and ASCII control chars
 // eslint-disable-next-line no-control-regex
-const htmlcharegex = /[\u0000-\u001f]/g;
+const htmlEscapeSinglePassRegex = /[&<>'"\u0000-\u001f]/g;
+// eslint-disable-next-line no-control-regex
+const htmlEscapeTestRegex = /[&<>'"\u0000-\u001f]/;
 
 /**
  * Escape a string for HTML output.
@@ -130,11 +156,19 @@ const htmlcharegex = /[\u0000-\u001f]/g;
  * @returns HTML-safe string
  */
 export function escapeHtml(text: string): string {
-	const str = text;
-	return str
-		.replace(decregex, (char) => XML_ESCAPE_MAP[char])
-		.replace(/\n/g, "<br/>")
-		.replace(htmlcharegex, (char) => "&#x" + ("000" + char.charCodeAt(0).toString(16)).slice(-4) + ";");
+	if (!htmlEscapeTestRegex.test(text)) {
+		return text;
+	}
+	return text.replace(htmlEscapeSinglePassRegex, (char) => {
+		const mapped = XML_ESCAPE_MAP[char];
+		if (mapped !== undefined) {
+			return mapped;
+		}
+		if (char === "\n") {
+			return "<br/>";
+		}
+		return "&#x" + ("000" + char.charCodeAt(0).toString(16)).slice(-4) + ";";
+	});
 }
 
 /** Pre-compiled entity patterns paired with their replacement characters for HTML decoding */
