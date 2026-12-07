@@ -64,28 +64,28 @@ function normalizeDateOutput(date: Date, options?: any): Date {
  * Attempt to format a cell value using the cell's number format or XF record.
  * Falls back to a plain string coercion if all formatting attempts fail.
  */
-function safeFormatCell(cell: CellObject, value: any, options?: any): string {
+function safeFormatCell(cell: CellObject, value: any, options: any, cache: boolean): string {
 	const isDateCell = cell.t === "d" && value instanceof Date;
-	const numberFormat = resolveCellNumberFormat(cell, options);
+	const dateFormat = cell.t === "d" && !cell.z ? options?.dateNF : undefined;
+	if (dateFormat && cache) {
+		cell.z = dateFormat;
+	}
+	const numberFormat = dateFormat ? resolveNumberFormat(dateFormat, options) : resolveCellNumberFormat(cell, options);
+	const format = (fmt: string | number): string => {
+		const text = formatNumber(fmt, isDateCell ? dateToSerialNumber(value, options?.date1904) : value, options);
+		if (cache) {
+			cell.w = text;
+		}
+		return text;
+	};
 	if (numberFormat != null) {
 		try {
-			cell.w = formatNumber(
-				numberFormat,
-				isDateCell ? dateToSerialNumber(value, options?.date1904) : value,
-				options,
-			);
-			return cell.w;
+			return format(numberFormat);
 		} catch {}
 	}
-	// Fall back to the numFmtId from the cell's XF style record;
-	// default to format 14 (short date) for date cells, or 0 (General) otherwise
+	// Fall back to the XF format ID, the default short date or General.
 	try {
-		cell.w = formatNumber(
-			(cell.XF || {}).numFmtId || (isDateCell ? 14 : 0),
-			isDateCell ? dateToSerialNumber(value, options?.date1904) : value,
-			options,
-		);
-		return cell.w;
+		return format(cell.XF?.numFmtId || (isDateCell ? 14 : 0));
 	} catch {
 		return "" + value;
 	}
@@ -107,22 +107,15 @@ export function formatCell(cell: CellObject, value?: any, options?: any): string
 	if (cell == null || cell.t == null || cell.t === "z") {
 		return "";
 	}
-	// Return the cached formatted string if already computed
-	if (cell.w !== undefined) {
+	const useCache = value == null;
+	if (useCache && cell.w !== undefined) {
 		return cell.w;
 	}
-	// Apply the caller-supplied date format if the cell is a date without its own format
-	if (cell.t === "d" && !cell.z && options && options.dateNF) {
-		cell.z = options.dateNF;
-	}
-	// Error cells: look up the error code in BErr for a human-readable string
+	const cellValue = value ?? cell.v;
 	if (cell.t === "e") {
-		return BErr[cell.v as number] || String(cell.v);
+		return BErr[cellValue as number] || String(cellValue);
 	}
-	if (value == null) {
-		return safeFormatCell(cell, cell.v, options);
-	}
-	return safeFormatCell(cell, value, options);
+	return safeFormatCell(cell, cellValue, options, useCache);
 }
 
 /**

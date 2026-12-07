@@ -1,4 +1,4 @@
-import { elementText, firstElement, scanElements } from "../xml/scan.js";
+import { elementText, firstElement, scanElements, scanTags } from "../xml/scan.js";
 import {
 	BErr,
 	RBErr,
@@ -22,7 +22,7 @@ import { dateToSerialNumber, serialNumberToDate } from "../utils/date.js";
 import { safeRichTextXml, parseStringItem, type SST, type XLString } from "./shared-strings.js";
 import type { StylesData } from "./styles.js";
 import { getCellStyleIndex, getStyleFromXf } from "./styles.js";
-import type { Relationships } from "../opc/relationships.js";
+import { addRelationship, type Relationships } from "../opc/relationships.js";
 import { rangeCellCount } from "../utils/export-range.js";
 import {
 	DEFAULT_MAX_EXPORT_CELLS,
@@ -37,7 +37,6 @@ import { shiftFormulaStr } from "./formula.js";
 
 /** Regex patterns for extracting various worksheet XML elements */
 const mergecregex = /<(?:\w+:)?mergeCell ref=["'][A-Z0-9:]+['"]\s*[/]?>/g;
-const hlinkregex = /<(?:\w+:)?hyperlink [^<>]*>/gm;
 const dimregex = /"(\w*:\w*)"/;
 const colregex = /<(?:\w+:)?col\b[^<>]*[/]?>/g;
 const marginregex = /<(?:\w+:)?pageMargins[^<>]*\/>/g;
@@ -153,13 +152,17 @@ function parseWorksheetXml_views(data: string, opts?: any): SheetView[] | undefi
 /** Parse <hyperlink> elements and attach link objects to the corresponding cells */
 function parseWorksheetXml_hlinks(
 	s: WorkSheet,
-	hlinks: string[],
+	data: string,
 	rels: Relationships,
 	budget: WorksheetCellBudget,
 	opts?: any,
 ): void {
-	for (let i = 0; i < hlinks.length; ++i) {
-		const tag = parseXmlTag(hlinks[i], undefined, undefined, opts);
+	const dense = s["!data"] != null;
+	for (const token of scanTags(data)) {
+		if (token.closing || token.name !== "hyperlink") {
+			continue;
+		}
+		const tag = parseXmlTag(data.slice(token.start, token.end), undefined, undefined, opts);
 		if (!tag.ref) {
 			continue;
 		}
@@ -182,11 +185,21 @@ function parseWorksheetXml_hlinks(
 			continue;
 		}
 		const endRow = opts.sheetRows > 0 ? Math.min(rng.e.r, opts.sheetRows - 1) : rng.e.r;
-		budget.charge("worksheet cell", (endRow - rng.s.r + 1) * (rng.e.c - rng.s.c + 1));
+		const cells = (endRow - rng.s.r + 1) * (rng.e.c - rng.s.c + 1);
+		budget.charge("worksheet cell", cells);
+		const ids = rels["!id"];
+		const relationship = tag.id && ids && Object.hasOwn(ids, tag.id) ? ids[tag.id] : undefined;
+		const base = relationship?.Target ?? "";
+		const locationLength = tag.location == null ? 0 : tag.location.length + 1;
+		opts.textBudget.charge(
+			"worksheet hyperlink character",
+			cells * (base.length + locationLength + (tag.tooltip?.length ?? 0)),
+		);
+		const target = tag.location == null ? base : base + "#" + unescapeXml(tag.location);
+		const tooltip = tag.tooltip == null ? undefined : unescapeXml(tag.tooltip);
 		for (let R = rng.s.r; R <= endRow; ++R) {
 			for (let C = rng.s.c; C <= rng.e.c; ++C) {
 				const addr = encodeCell({ r: R, c: C });
-				const dense = s["!data"] != null;
 				let cell: CellObject | undefined;
 				if (dense) {
 					if (!s["!data"]![R]) {
@@ -204,25 +217,7 @@ function parseWorksheetXml_hlinks(
 						s[addr] = cell;
 					}
 				}
-				// Resolve the hyperlink target from the relationship by r:id
-				let target = "";
-				if (tag.id) {
-					const rel = rels["!id"]?.[tag.id];
-					if (rel) {
-						target = rel.Target;
-					}
-				}
-				opts.textBudget.charge(
-					"worksheet hyperlink character",
-					target.length + (tag.location?.length ?? 0) + (tag.tooltip?.length ?? 0),
-				);
-				if (tag.location) {
-					target += "#" + tag.location;
-				}
-				cell!.l = { Target: target };
-				if (tag.tooltip) {
-					cell!.l.Tooltip = tag.tooltip;
-				}
+				cell!.l = tooltip === undefined ? { Target: target } : { Target: target, Tooltip: tooltip };
 			}
 		}
 	}
@@ -727,10 +722,7 @@ export function parseWorksheetXml(
 	}
 
 	// Hyperlinks
-	const hlink = data2.match(hlinkregex);
-	if (hlink) {
-		parseWorksheetXml_hlinks(s, hlink, rels, budget, opts);
-	}
+	parseWorksheetXml_hlinks(s, data2, rels, budget, opts);
 
 	// Page margins
 	const margins = data2.match(marginregex);
@@ -873,16 +865,16 @@ function addSharedString(
  * Write a worksheet as XML.
  *
  * Serializes cell data, row properties, column definitions, merged cells,
- * autofilter, and page margins into a complete sheet XML document.
+ * autofilter, hyperlinks, and page margins into a complete sheet XML document.
  *
  * @param ws - WorkSheet to serialize
  * @param opts - Write options (cellDates, etc.)
  * @param _idx - Sheet index (0-based), used to set tabSelected on the first sheet
- * @param _rels - Relationships object (reserved for hyperlink writing)
+ * @param rels - Worksheet relationships, populated with external hyperlinks
  * @param _wb - WorkBook reference (reserved)
  * @returns Complete worksheet XML string
  */
-export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels: Relationships, _wb: any): string {
+export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, rels: Relationships, _wb: any): string {
 	const budget = new WorksheetCellBudget(
 		opts.maxWorksheetCells,
 		DEFAULT_MAX_EXPORT_CELLS,
@@ -893,6 +885,8 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 		opts.outputBudget ?? new WorksheetCellBudget(opts.maxOutputChars, DEFAULT_MAX_TEXT_CHARS, "maxOutputChars");
 	const stringWorkBudget: WorksheetCellBudget = opts.stringWorkBudget ?? outputBudget;
 	const lines: string[] = [];
+	const hyperlinks: string[] = [];
+	const hyperlinkIds = new Map<string, number>();
 	const append = (line: string): void => {
 		outputBudget.charge("XLSX output character", line.length);
 		lines.push(line);
@@ -912,12 +906,13 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 	if (declared) {
 		rangeCellCount(declared, "worksheet export range");
 	}
+	let minRow = declared?.s.r ?? XLSX_MAX_ROWS;
+	let minCol = declared?.s.c ?? XLSX_MAX_COLUMNS;
 	for (const { r, c, cell } of worksheetCells(ws)) {
 		budget.charge("worksheet export cell", 1);
-		if (!declared || r < declared.s.r || r > declared.e.r || c < declared.s.c || c > declared.e.c) {
-			continue;
-		}
-		if (cell.t === "z" && getCellStyleIndex(opts, cell) == null) {
+		const hasHyperlink = typeof cell.l?.Target === "string" && cell.l.Target.length > 0;
+		const inRange = declared && r >= declared.s.r && r <= declared.e.r && c >= declared.s.c && c <= declared.e.c;
+		if (!hasHyperlink && (!inRange || (cell.t === "z" && getCellStyleIndex(opts, cell) == null))) {
 			continue;
 		}
 		let cells = rows.get(r);
@@ -925,10 +920,12 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 			rows.set(r, (cells = []));
 		}
 		cells.push({ col: c, cell });
+		minRow = Math.min(minRow, r);
+		minCol = Math.min(minCol, c);
 		maxRow = Math.max(maxRow, r);
 		maxCol = Math.max(maxCol, c);
 	}
-	const effectiveRef = maxRow < 0 || !declared ? "A1" : encodeRange({ s: declared.s, e: { r: maxRow, c: maxCol } });
+	const effectiveRef = maxRow < 0 ? "A1" : encodeRange({ s: { r: minRow, c: minCol }, e: { r: maxRow, c: maxCol } });
 	append(writeXmlElement("dimension", null, { ref: effectiveRef }));
 	append(writeWorksheetXml_sheetViews(ws, _idx));
 
@@ -954,11 +951,7 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 				min: String(i + 1), // 1-based
 				max: String(i + 1),
 			};
-			if (col.width) {
-				attrs.width = String(col.width);
-			} else {
-				attrs.width = "9.140625"; // Excel default column width
-			}
+			attrs.width = Number.isFinite(col.width) ? String(col.width) : "9.140625";
 			if (col.hidden) {
 				attrs.hidden = "1";
 			}
@@ -1007,6 +1000,37 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 		for (const { col: colIdx, cell } of cells) {
 			const styleIndex = getCellStyleIndex(opts, cell);
 			const addr = encodeCell({ r: rowIdx, c: colIdx });
+			const link = cell.l;
+			const target = link?.Target;
+			if (typeof target === "string" && target) {
+				const tooltip = typeof link?.Tooltip === "string" ? link.Tooltip : undefined;
+				const size = target.length + (tooltip?.length ?? 0);
+				outputBudget.check("XLSX hyperlink character", size);
+				if (opts.stringWorkBudget) {
+					stringWorkBudget.charge("XLSX hyperlink character", size);
+				}
+
+				const attributes: Record<string, string> = { ref: addr };
+				const fragment = target.indexOf("#");
+				if (fragment >= 0) {
+					attributes.location = target.slice(fragment + 1);
+				}
+				if (fragment !== 0) {
+					const externalTarget = fragment < 0 ? target : target.slice(0, fragment);
+					let id = hyperlinkIds.get(externalTarget);
+					if (id === undefined) {
+						id = addRelationship(rels, -1, externalTarget, RELTYPE.HLINK);
+						hyperlinkIds.set(externalTarget, id);
+					}
+					attributes["r:id"] = "rId" + id;
+				}
+				if (tooltip !== undefined) {
+					attributes.tooltip = tooltip;
+				}
+				const xml = writeXmlElement("hyperlink", null, attributes);
+				outputBudget.charge("XLSX output character", xml.length);
+				hyperlinks.push(xml);
+			}
 			let cellValueStr = "";
 			let cellTypeAttr = "";
 			let cellValueTag = "v";
@@ -1115,15 +1139,21 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 
 	append("</sheetData>");
 
+	// AutoFilter
+	if (ws["!autofilter"]) {
+		append(writeXmlElement("autoFilter", null, { ref: ws["!autofilter"].ref }));
+	}
+
 	// Merged cells
 	if (ws["!merges"] && ws["!merges"].length > 0) {
 		budget.charge("worksheet merge metadata", ws["!merges"].length);
 		append(writeWorksheetXml_merges(ws["!merges"]));
 	}
 
-	// AutoFilter
-	if (ws["!autofilter"]) {
-		append(writeXmlElement("autoFilter", null, { ref: ws["!autofilter"].ref }));
+	if (hyperlinks.length > 0) {
+		append("<hyperlinks>");
+		lines.push(hyperlinks.join(""));
+		append("</hyperlinks>");
 	}
 
 	// Page margins
@@ -1141,7 +1171,7 @@ export function writeWorksheetXml(ws: WorkSheet, opts: any, _idx: number, _rels:
 		);
 	}
 
-	const legacyDrawing = Object.values(_rels?.["!id"] || {}).find((relationship) => relationship.Type === RELTYPE.VML);
+	const legacyDrawing = Object.values(rels?.["!id"] || {}).find((relationship) => relationship.Type === RELTYPE.VML);
 	if (legacyDrawing) {
 		append(writeXmlElement("legacyDrawing", null, { "r:id": legacyDrawing.Id }));
 	}

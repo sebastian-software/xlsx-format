@@ -79,11 +79,11 @@ What xlsx-format can read from and write to XLSX files at a glance.
 
 ### Hyperlinks
 
-| Feature        | Read | Write | Notes                      |
-| -------------- | :--: | :---: | -------------------------- |
-| External URLs  | Yes  |  --   | Parsed from relationships  |
-| Internal links | Yes  |  --   | `#Sheet2!A1` syntax        |
-| Tooltips       | Yes  |  --   | Stored in `cell.l.Tooltip` |
+| Feature        | Read | Write | Notes                         |
+| -------------- | :--: | :---: | ----------------------------- |
+| External URLs  | Yes  |  Yes  | Stored in sheet relationships |
+| Internal links | Yes  |  Yes  | `#Sheet2!A1` syntax            |
+| Tooltips       | Yes  |  Yes  | Stored in `cell.l.Tooltip`     |
 
 ### Sheet Structure
 

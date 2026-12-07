@@ -84,6 +84,28 @@ describe("appendSheet", () => {
 		expect(name).toBe("Sheet2");
 	});
 
+	it("rejects case-insensitive duplicates and preserves display spelling", () => {
+		const sheet = createSheet();
+		const workbook = createWorkbook(sheet, "Sales");
+		expect(() => appendSheet(workbook, sheet, "SALES")).toThrow("already exists");
+		expect(appendSheet(workbook, sheet, "sALeS", true)).toBe("sALeS1");
+		expect(workbook.SheetNames).toStrictEqual(["Sales", "sALeS1"]);
+	});
+
+	it("skips case-insensitive collisions for automatic and rolled names", () => {
+		const sheet = createSheet();
+		const workbook = createWorkbook(sheet, "sheet1");
+		expect(appendSheet(workbook, sheet)).toBe("Sheet2");
+		appendSheet(workbook, sheet, "sheet3");
+		expect(appendSheet(workbook, sheet, "SHEET2", true)).toBe("SHEET4");
+	});
+
+	it("rejects case-insensitive duplicates when writing a caller-built workbook", async () => {
+		const sheet = arrayToSheet([[1]]);
+		const workbook = { SheetNames: ["Sales", "SALES"], Sheets: { Sales: sheet, SALES: sheet } };
+		await expect(write(workbook)).rejects.toMatchObject({ code: "DUPLICATE" });
+	});
+
 	it("should return the used sheet name", () => {
 		const wb = createWorkbook();
 		const name = appendSheet(wb, createSheet(), "MySheet");
