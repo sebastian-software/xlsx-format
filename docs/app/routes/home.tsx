@@ -19,7 +19,7 @@ export function meta() {
 		{ title: "xlsx-format — Fast, Zero-Dependency XLSX for TypeScript" },
 		{
 			name: "description",
-			content: `Modern async XLSX reader and writer for TypeScript, Node 22+, browsers, and edge runtimes. Zero dependencies, styled reports, up to 2.2x faster than SheetJS and 4.8x faster than ExcelJS (v${version}).`,
+			content: `Modern async XLSX reader and writer for TypeScript, Node 22+, browsers, and edge runtimes. Zero dependencies, styled reports, 2.0x faster than SheetJS and 4.8x faster than ExcelJS (v${version}).`,
 		},
 	];
 }
@@ -30,9 +30,9 @@ export function meta() {
 
 const proofItems = [
 	{ value: "0", label: "runtime dependencies", cell: "A1" },
-	{ value: "2.2×", label: "faster write vs. SheetJS", cell: "B1" },
+	{ value: "2.0×", label: "faster write vs. SheetJS", cell: "B1" },
 	{ value: "4.8×", label: "faster styled reports vs. ExcelJS", cell: "C1" },
-	{ value: "101 kB", label: "gzipped · ESM + CJS", cell: "D1" },
+	{ value: "105 kB", label: "gzipped · ESM + CJS", cell: "D1" },
 ];
 
 type CodeToken = { t: string; c?: "kw" | "str" | "fn" | "op" | "cmt" };
@@ -117,40 +117,40 @@ const benchmarkSuites: BenchmarkSuite[] = [
 		label: "Write · 200k cells",
 		title: "JSON to compressed XLSX buffer",
 		workload: "20,000 rows × 10 cols (strings, numbers, dates) · DEFLATE + SST",
-		headline: "2.2× faster than SheetJS · 4.0× faster than ExcelJS",
+		headline: "2.0× faster than SheetJS · 3.8× faster than ExcelJS",
 		entries: [
 			{
 				name: "xlsx-format",
 				detail: "dense · SST · compressed",
-				ms: 171.7,
+				ms: 198.3,
 				extra: "988 KB",
 				tier: "primary",
 			},
 			{
 				name: "xlsx-format",
 				detail: "sparse · SST · compressed",
-				ms: 265.0,
+				ms: 303.5,
 				extra: "988 KB",
 				tier: "secondary",
 			},
 			{
 				name: "write-excel-file 4.1.7",
 				detail: "columns · toBuffer",
-				ms: 356.4,
+				ms: 366.6,
 				extra: "1,325 KB",
 				tier: "rival",
 			},
 			{
 				name: "xlsx / SheetJS 0.18.5",
 				detail: "dense · SST · compressed",
-				ms: 382.2,
+				ms: 398.4,
 				extra: "2,677 KB",
 				tier: "rival",
 			},
 			{
 				name: "ExcelJS 4.4.0",
 				detail: "addRows + writeBuffer",
-				ms: 692.1,
+				ms: 753.1,
 				extra: "1,025 KB",
 				tier: "rival",
 			},
@@ -161,32 +161,32 @@ const benchmarkSuites: BenchmarkSuite[] = [
 		label: "Styled write · 50k",
 		title: "Styled report to compressed XLSX buffer",
 		workload: "5,000 rows × 10 cols · header fills, zebra rows, borders, currency numFmt",
-		headline: "2.8× faster than write-excel-file · 4.8× faster than ExcelJS",
+		headline: "2.6× faster than write-excel-file · 4.8× faster than ExcelJS",
 		entries: [
 			{
 				name: "xlsx-format",
 				detail: "dense · cellStyles · SST",
-				ms: 64.7,
+				ms: 72.0,
 				extra: "269 KB",
 				tier: "primary",
 			},
 			{
 				name: "xlsx-format",
 				detail: "sparse · cellStyles · SST",
-				ms: 97.1,
+				ms: 122.2,
 				extra: "269 KB",
 				tier: "secondary",
 			},
 			{
 				name: "write-excel-file 4.1.7",
 				detail: "styled rows · toBuffer",
-				ms: 179.7,
+				ms: 188.2,
 				tier: "rival",
 			},
 			{
 				name: "ExcelJS 4.4.0",
 				detail: "styled cells + writeBuffer",
-				ms: 309.5,
+				ms: 347.9,
 				tier: "rival",
 			},
 		],
@@ -196,46 +196,45 @@ const benchmarkSuites: BenchmarkSuite[] = [
 		label: "Read · 200k cells",
 		title: "Compressed XLSX buffer to JS rows / objects",
 		workload: "Same 988 KB file · 20,000 rows × 10 cols · full read + row conversion",
-		headline: "1.9× faster than SheetJS · 2.3× faster than ExcelJS",
+		headline: "1.7× faster than SheetJS · 2.1× faster than ExcelJS",
 		entries: [
 			{
 				name: "xlsx-format",
 				detail: "dense + sheetToJson",
-				ms: 151.7,
-				extra: "parse: 148 ms",
+				ms: 173.4,
 				tier: "primary",
 			},
 			{
 				name: "read-excel-file 9.3.24",
 				detail: "buffer → 2D rows",
-				ms: 179.3,
+				ms: 179.4,
 				tier: "rival",
 			},
 			{
 				name: "xlsx / SheetJS 0.18.5",
 				detail: "dense + sheet_to_json",
-				ms: 282.6,
-				extra: "parse: 275 ms",
+				ms: 295.5,
+				extra: "parse: 282 ms",
 				tier: "rival",
 			},
 			{
 				name: "xlsx-format",
 				detail: "sparse + sheetToJson",
-				ms: 296.4,
-				extra: "parse: 220 ms",
+				ms: 335.9,
+				extra: "parse: 252 ms",
 				tier: "secondary",
 			},
 			{
 				name: "ExcelJS 4.4.0",
 				detail: "load + eachRow",
-				ms: 352.8,
+				ms: 371.2,
 				tier: "rival",
 			},
 			{
 				name: "xlsx / SheetJS 0.18.5",
 				detail: "sparse + sheet_to_json",
-				ms: 420.9,
-				extra: "parse: 357 ms",
+				ms: 423.2,
+				extra: "parse: 383 ms",
 				tier: "rival",
 			},
 		],
@@ -245,30 +244,30 @@ const benchmarkSuites: BenchmarkSuite[] = [
 		label: "Styled read · 50k",
 		title: "Styled XLSX with cellStyles and cellDates",
 		workload: "269 KB styled report · 5,000 rows × 10 cols · fonts, fills, borders, dates",
-		headline: "1.55× faster than SheetJS · 1.85× faster than ExcelJS",
+		headline: "1.4× faster than SheetJS · 1.6× faster than ExcelJS",
 		entries: [
 			{
 				name: "xlsx-format",
 				detail: "dense · cellStyles + cellDates",
-				ms: 58.6,
+				ms: 65.7,
 				tier: "primary",
 			},
 			{
 				name: "xlsx-format",
 				detail: "sparse · cellStyles + cellDates",
-				ms: 79.6,
+				ms: 83.6,
 				tier: "secondary",
 			},
 			{
 				name: "xlsx / SheetJS 0.18.5",
 				detail: "dense · cellStyles + cellDates",
-				ms: 91.0,
+				ms: 91.7,
 				tier: "rival",
 			},
 			{
 				name: "ExcelJS 4.4.0",
 				detail: "xlsx.load(buffer)",
-				ms: 108.5,
+				ms: 107.4,
 				tier: "rival",
 			},
 		],
@@ -285,12 +284,12 @@ const comparisonRows = [
 	},
 	{
 		label: "200k-cell write (dense)",
-		values: ["172 ms · 988 KB", "382 ms · 2,677 KB", "692 ms · 1,025 KB"],
+		values: ["198 ms · 988 KB", "398 ms · 2,677 KB", "753 ms · 1,025 KB"],
 		win: 0,
 	},
 	{
 		label: "200k-cell read → JSON",
-		values: ["152 ms (dense)", "283 ms (dense)", "353 ms"],
+		values: ["173 ms (dense)", "296 ms (dense)", "371 ms"],
 		win: 0,
 	},
 	{
@@ -300,12 +299,12 @@ const comparisonRows = [
 	},
 	{
 		label: "Styled report exports",
-		values: ["Typed cell.s + helpers (65 ms)", "Pro / community forks", "Full class API (310 ms)"],
+		values: ["Typed cell.s + helpers (72 ms)", "Pro / community forks", "Full class API (348 ms)"],
 		win: 0,
 	},
 	{
 		label: "Browser & edge bundle",
-		values: ["Same ESM · 101 kB gzip", "Separate browser bundle", "exceljs.browser.js"],
+		values: ["Same ESM · 105 kB gzip", "Separate browser bundle", "exceljs.browser.js"],
 		win: 0,
 	},
 ];
@@ -464,7 +463,7 @@ export default function HomePage() {
 					<p className="xf-hero__lead">
 						A strict-TypeScript XLSX reader and writer for Node 22+, browsers, and edge runtimes. Promise-based,
 						tree-shakeable, and built for styled reports —{" "}
-						<strong>up to 2.2× faster than SheetJS</strong> and <strong>4.8× faster than ExcelJS</strong> with
+						<strong>2.0× faster than SheetJS</strong> and <strong>4.8× faster than ExcelJS</strong> with
 						zero runtime dependencies.
 					</p>
 
@@ -506,7 +505,7 @@ export default function HomePage() {
 								<ArdoTabPanel value="styled">
 									<CodePreview
 										filename="report-builder.ts"
-										tag="65 ms · 50k cells"
+										tag="72 ms · 50k cells"
 										lines={styledCodeLines}
 										raw={styledCodeRaw}
 									/>
@@ -574,7 +573,7 @@ export default function HomePage() {
 								<ArdoTabPanel value="dense">
 									<CodePreview
 										filename="bulk-import.ts"
-										tag="152 ms · 200k cells"
+										tag="173 ms · 200k cells"
 										lines={denseCodeLines}
 										raw={denseCodeRaw}
 									/>

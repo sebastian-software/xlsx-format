@@ -18,10 +18,10 @@ Measured on Node `v24.23.0` (`darwin arm64`, Apple Silicon), median of 5 runs af
 
 | Scenario | **xlsx-format 2.4.6** (`dense` / `sparse`) | **xlsx / SheetJS 0.18.5** (`dense` / `sparse`) | **write-/read-excel-file** (`4.1.7` / `9.3.24`) | **ExcelJS 4.4.0** |
 | --- | --- | --- | --- | --- |
-| **Write 200k cells** (JSON → compressed `.xlsx`) | **172 ms** / 265 ms (`988 KB`) | 382 ms / 384 ms (`2,677 KB`) | 356 ms (`1,325 KB`) | 692 ms (`1,025 KB`) |
-| **Styled write 50k cells** (compressed `.xlsx`) | **65 ms** / 97 ms | — *(no style write in community pkg)* | 180 ms | 310 ms |
-| **Read 200k cells** (`.xlsx` → JSON / rows) | **152 ms** / 296 ms | 283 ms / 421 ms | 179 ms *(2D array)* | 353 ms |
-| **Styled read 50k cells** (`cellStyles + cellDates`) | **59 ms** / 80 ms | 91 ms *(dense)* | — | 109 ms |
+| **Write 200k cells** (JSON → compressed `.xlsx`) | **198 ms** / 304 ms (`988 KB`) | 398 ms / 394 ms (`2,677 KB`) | 367 ms (`1,325 KB`) | 753 ms (`1,025 KB`) |
+| **Styled write 50k cells** (compressed `.xlsx`) | **72 ms** / 122 ms | — *(no style write in community pkg)* | 188 ms | 348 ms |
+| **Read 200k cells** (`.xlsx` → JSON / rows) | **173 ms** / 336 ms | 296 ms / 423 ms | 179 ms *(2D array)* | 371 ms |
+| **Styled read 50k cells** (`cellStyles + cellDates`) | **66 ms** / 84 ms | 92 ms *(dense)* | — | 107 ms |
 
 Pass `{ dense: true }` to `read()`, `jsonToSheet()`, and `arrayToSheet()` when working with large tables — array-backed dense sheets avoid V8 dictionary-mode property overhead on 100k+ cell keys and deliver the fastest read/write throughput.
 

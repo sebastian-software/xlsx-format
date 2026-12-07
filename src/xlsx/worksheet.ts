@@ -1728,23 +1728,43 @@ export function writeWorksheetXml(
 
 	const denseData = ws["!data"];
 	if (denseData != null) {
-		for (const rowKey of Object.keys(denseData)) {
-			const r = Number(rowKey);
-			if (!Number.isInteger(r) || String(r) !== rowKey || r < 0 || r >= XLSX_MAX_ROWS) {
-				continue;
+		const scanDenseRow = (r: number, row: (CellObject | undefined)[]): void => {
+			if (row.length <= 1024) {
+				for (let c = 0; c < row.length; ++c) {
+					const cell = row[c];
+					if (cell) {
+						collectCell(r, c, cell);
+					}
+				}
+			} else {
+				for (const columnKey of Object.keys(row)) {
+					const c = Number(columnKey);
+					if (!Number.isInteger(c) || String(c) !== columnKey || c < 0 || c >= XLSX_MAX_COLUMNS) {
+						continue;
+					}
+					const cell = row[c];
+					if (cell) {
+						collectCell(r, c, cell);
+					}
+				}
 			}
-			const row = denseData[r];
-			if (!row) {
-				continue;
+		};
+		if (denseData.length <= 65_536) {
+			for (let r = 0; r < denseData.length; ++r) {
+				const row = denseData[r];
+				if (row) {
+					scanDenseRow(r, row);
+				}
 			}
-			for (const columnKey of Object.keys(row)) {
-				const c = Number(columnKey);
-				if (!Number.isInteger(c) || String(c) !== columnKey || c < 0 || c >= XLSX_MAX_COLUMNS) {
+		} else {
+			for (const rowKey of Object.keys(denseData)) {
+				const r = Number(rowKey);
+				if (!Number.isInteger(r) || String(r) !== rowKey || r < 0 || r >= XLSX_MAX_ROWS) {
 					continue;
 				}
-				const cell = row[c];
-				if (cell) {
-					collectCell(r, c, cell);
+				const row = denseData[r];
+				if (row) {
+					scanDenseRow(r, row);
 				}
 			}
 		}

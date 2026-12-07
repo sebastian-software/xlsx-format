@@ -34,37 +34,61 @@ export function collectCellComments(sheet: WorkSheet, budget?: WorksheetCellBudg
 
 	const denseRows = (sheet as any)["!data"] as any[] | undefined;
 	if (denseRows != null) {
-		for (const rowKey of Object.keys(denseRows)) {
-			const rowIndex = Number(rowKey);
-			if (
-				!Number.isInteger(rowIndex) ||
-				String(rowIndex) !== rowKey ||
-				rowIndex < 0 ||
-				rowIndex >= XLSX_MAX_ROWS
-			) {
-				continue;
+		const scanDenseRow = (rowIndex: number, row: any[]): void => {
+			if (row.length <= 1024) {
+				for (let columnIndex = 0; columnIndex < row.length; ++columnIndex) {
+					const cell = row[columnIndex];
+					if (!cell) {
+						continue;
+					}
+					budget?.charge("worksheet comment scan cell", 1);
+					if (Array.isArray(cell.c) && cell.c.length > 0) {
+						pushComments(encodeCell({ r: rowIndex, c: columnIndex }), cell);
+					}
+				}
+			} else {
+				for (const columnKey of Object.keys(row)) {
+					const columnIndex = Number(columnKey);
+					if (
+						!Number.isInteger(columnIndex) ||
+						String(columnIndex) !== columnKey ||
+						columnIndex < 0 ||
+						columnIndex >= XLSX_MAX_COLUMNS
+					) {
+						continue;
+					}
+					const cell = row[columnIndex];
+					if (!cell) {
+						continue;
+					}
+					budget?.charge("worksheet comment scan cell", 1);
+					if (Array.isArray(cell.c) && cell.c.length > 0) {
+						pushComments(encodeCell({ r: rowIndex, c: columnIndex }), cell);
+					}
+				}
 			}
-			const row = denseRows[rowIndex];
-			if (!row) {
-				continue;
+		};
+		if (denseRows.length <= 65_536) {
+			for (let rowIndex = 0; rowIndex < denseRows.length; ++rowIndex) {
+				const row = denseRows[rowIndex];
+				if (row) {
+					scanDenseRow(rowIndex, row);
+				}
 			}
-			for (const columnKey of Object.keys(row)) {
-				const columnIndex = Number(columnKey);
+		} else {
+			for (const rowKey of Object.keys(denseRows)) {
+				const rowIndex = Number(rowKey);
 				if (
-					!Number.isInteger(columnIndex) ||
-					String(columnIndex) !== columnKey ||
-					columnIndex < 0 ||
-					columnIndex >= XLSX_MAX_COLUMNS
+					!Number.isInteger(rowIndex) ||
+					String(rowIndex) !== rowKey ||
+					rowIndex < 0 ||
+					rowIndex >= XLSX_MAX_ROWS
 				) {
 					continue;
 				}
-				const cell = row[columnIndex];
-				if (!cell) {
-					continue;
-				}
-				budget?.charge("worksheet comment scan cell", 1);
-				if (Array.isArray(cell.c) && cell.c.length > 0) {
-					pushComments(encodeCell({ r: rowIndex, c: columnIndex }), cell);
+				const row = denseRows[rowIndex];
+				if (row) {
+					scanDenseRow(rowIndex, row);
 				}
 			}
 		}
