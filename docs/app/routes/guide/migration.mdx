@@ -119,6 +119,12 @@ False, empty, and omitted compatibility values keep their existing behavior. Uns
 
 xlsx-format can read cell data from XLSM containers and can write a macro-enabled container with `bookType: "xlsm"`, but it does not read, preserve, or write VBA projects. Writing a workbook with a non-empty `vbaraw` payload throws `UNSUPPORTED` to prevent silent macro loss. Do not use a read/write round trip when macros must survive unchanged.
 
+Pass `rejectVba: true` to `read()` before editing or overwriting an uploaded workbook. The option rejects a package with a VBA project part using `XlsxError` with code `UNSUPPORTED`. It also applies to metadata-only reads and accepts XLSM workbooks that have no VBA project.
+
+```typescript
+const workbook = await read(fileBytes, { rejectVba: true });
+```
+
 ## Cell Objects Stay the Same
 
 Cell objects keep the same shape. `{ t: "n", v: 42, w: "42" }` works exactly as before. No data migration needed.

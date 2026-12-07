@@ -15,7 +15,7 @@ import type { WorkbookFile, SheetEntry } from "./workbook.js";
 import { XlsxError } from "../errors.js";
 import { resolveZipPath, zipReadString, zipHas } from "../zip/index.js";
 import { parseContentTypes } from "../opc/content-types.js";
-import { parseRelationships } from "../opc/relationships.js";
+import { getRelsPath, parseRelationships } from "../opc/relationships.js";
 import { parseCoreProperties } from "../opc/core-properties.js";
 import { parseExtendedProperties } from "../opc/extended-properties.js";
 import { parseCustomProperties } from "../opc/custom-properties.js";
@@ -29,6 +29,7 @@ import { parseVml } from "./vml.js";
 import { parseMetadataXml } from "./metadata.js";
 import { parseCalcChainXml } from "./calc-chain.js";
 import { RELS as RELTYPE } from "../xml/namespaces.js";
+import { unescapeXml } from "../xml/escape.js";
 import { assertXmlPartLimits } from "../xml/limits.js";
 
 /** Strip a leading "/" from a path (ZIP entries don't use leading slashes) */
@@ -282,6 +283,30 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 		throw new XlsxError("NOT_FOUND", "Could not find workbook");
 	}
 
+	const workbookPath = stripLeadingSlash(dir.workbooks[0]);
+	const readWorkbookRelationships = () => {
+		const expectedPath = getRelsPath(workbookPath);
+		const path = zipHas(zip, expectedPath) ? expectedPath : "xl/_rels/workbook.xml.rels";
+		const rels = parseRelationships(getZipString(zip, path, true, options), workbookPath, options);
+		return { path, rels };
+	};
+	const checkedRelationships = options.rejectVba ? readWorkbookRelationships() : undefined;
+	if (checkedRelationships) {
+		const declaredProject = dir.vba.some((path) => typeof path === "string" && zipHas(zip, unescapeXml(path)));
+		const linkedProject = Object.values(checkedRelationships.rels["!id"]).some(
+			(rel) =>
+				rel.Type === RELTYPE.VBA &&
+				rel.TargetMode !== "External" &&
+				zipHas(zip, resolve_path(rel.Target, workbookPath)),
+		);
+		if (declaredProject || linkedProject) {
+			throw new XlsxError(
+				"UNSUPPORTED",
+				"Workbooks containing a VBA project cannot be read with rejectVba enabled",
+			);
+		}
+	}
+
 	const themes: ThemeData = { themeElements: { clrScheme: [] } };
 	let styles: StylesData = { NumberFmt: {}, CellXf: [], Fonts: [], Fills: [], Borders: [] };
 	let strs: SST = [];
@@ -313,10 +338,7 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 	}
 
 	// Parse the workbook XML (sheet list, defined names, properties)
-	const wb: WorkbookFile = parseWorkbookXml(
-		getZipData(zip, stripLeadingSlash(dir.workbooks[0]), false, options)!,
-		options,
-	);
+	const wb: WorkbookFile = parseWorkbookXml(getZipData(zip, workbookPath, false, options)!, options);
 
 	// Parse document properties
 	const props: any = {};
@@ -381,22 +403,7 @@ export function parseZip(zip: ZipArchive, opts?: ReadOptions): WorkBook {
 		props.SheetNames[j] = wbsheets[j].name;
 	}
 
-	// Locate the workbook relationships file
-	const wbrelsi = dir.workbooks[0].lastIndexOf("/");
-	let wbrelsfile = (
-		dir.workbooks[0].slice(0, wbrelsi + 1) +
-		"_rels/" +
-		dir.workbooks[0].slice(wbrelsi + 1) +
-		".rels"
-	).replace(/^\//, "");
-	if (!zipHas(zip, wbrelsfile)) {
-		wbrelsfile = "xl/_rels/workbook.xml.rels";
-	}
-	const wbrels = parseRelationships(
-		getZipString(zip, wbrelsfile, true, options),
-		wbrelsfile.replace(/_rels.*/, "s5s"),
-		options,
-	);
+	const { path: wbrelsfile, rels: wbrels } = checkedRelationships ?? readWorkbookRelationships();
 
 	// Parse cell metadata (for dynamic arrays, rich data, etc.)
 	if ((dir.metadata || []).length >= 1) {

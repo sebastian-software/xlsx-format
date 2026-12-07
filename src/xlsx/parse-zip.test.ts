@@ -49,6 +49,67 @@ async function expectReadError(
 	await expect(result).rejects.toThrow(message);
 }
 
+describe("parse-zip: opt-in VBA project rejection", () => {
+	it.each(["xlsx", "xlsm"] as const)("reads %s with no VBA project", async (bookType) => {
+		const workbook = createWorkbook(arrayToSheet([[42]]), "S");
+		const bytes = await write(workbook, { bookType });
+		const parsed = await read(bytes, { rejectVba: true });
+		expect(parsed.Sheets.S.A1?.v).toBe(42);
+	});
+
+	it("rejects a project linked from the workbook under a default content type", async () => {
+		const workbook = createWorkbook(arrayToSheet([[42]]), "S");
+		const zip = await zipRead(await write(workbook, { bookType: "xlsm" }));
+		const rels = "xl/_rels/workbook.xml.rels";
+		const contentTypes = "[Content_Types].xml";
+		zip.files[contentTypes] = encoder.encode(
+			decoder
+				.decode(zip.files[contentTypes])
+				.replace(
+					'Extension="bin" ContentType="application/vnd.ms-excel.sheet.binary.macroEnabled.main"',
+					'Extension="bin" ContentType="application/vnd.ms-office.vbaProject"',
+				),
+		);
+		zip.files[rels] = encoder.encode(
+			decoder
+				.decode(zip.files[rels])
+				.replace(
+					"</Relationships>",
+					'<Relationship Id="vba" Type="http://schemas.microsoft.com/office/2006/relationships/vbaProject" Target="projects/custom.bin"/></Relationships>',
+				),
+		);
+		// Opaque placeholder. Only package metadata is needed for detection.
+		zip.files["xl/projects/custom.bin"] = new Uint8Array([0]);
+		const bytes = await zipWrite(zip);
+
+		const parsed = await read(bytes);
+		expect(parsed.Sheets.S.A1?.v).toBe(42);
+		await expectReadError(bytes, { rejectVba: true }, "UNSUPPORTED", /VBA project/);
+		await expectReadError(bytes, { rejectVba: true, bookSheets: true }, "UNSUPPORTED", /VBA project/);
+	});
+
+	it("rejects a content-type override only when the project part exists", async () => {
+		const workbook = createWorkbook(arrayToSheet([[42]]), "S");
+		const zip = await zipRead(await write(workbook, { bookType: "xlsm" }));
+		const contentTypes = "[Content_Types].xml";
+		zip.files[contentTypes] = encoder.encode(
+			decoder
+				.decode(zip.files[contentTypes])
+				.replace(
+					"</Types>",
+					'<Override PartName="/xl/vbaProject.bin" ContentType="application/vnd.ms-office.vbaProject"/></Types>',
+				),
+		);
+		const withoutPart = await zipWrite(zip);
+		const parsed = await read(withoutPart, { rejectVba: true, bookProps: true });
+		expect(parsed.Props).toBeDefined();
+
+		zip.files["xl/vbaProject.bin"] = new Uint8Array([0]);
+		const withPart = await zipWrite(zip);
+		await expectReadError(withPart, { rejectVba: true, bookProps: true }, "UNSUPPORTED", /VBA project/);
+	});
+});
+
 describe("parse-zip: bookSheets and bookProps options", () => {
 	it("reads with bookSheets to get only sheet names", async () => {
 		const ws = jsonToSheet([{ a: 1 }, { a: 2 }]);
