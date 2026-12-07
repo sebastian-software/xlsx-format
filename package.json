@@ -50,18 +50,18 @@
 	},
 	"devDependencies": {
 		"@arethetypeswrong/cli": "0.18.5",
-		"@types/node": "^26.5.0",
-		"@vitest/coverage-v8": "^5.0.0",
-		"eslint": "^10.10.0",
-		"eslint-config-setup": "0.5.2",
+		"@types/node": "^26.6.11",
+		"@vitest/coverage-v8": "^5.1.2",
+		"eslint": "^10.16.0",
+		"eslint-config-setup": "0.6.1",
 		"husky": "^9.1.7",
-		"lint-staged": "^17.5.0",
-		"oxfmt": "0.67.0",
+		"lint-staged": "^17.7.0",
+		"oxfmt": "0.81.0",
 		"publint": "0.3.25",
-		"tsdown": "^0.23.0",
-		"tsx": "^4.23.13",
+		"tsdown": "^0.23.8",
+		"tsx": "^4.23.15",
 		"typescript": "^6.0.3",
-		"vitest": "^5.0.0"
+		"vitest": "^5.1.2"
 	},
 	"engines": {
 		"node": ">=22"

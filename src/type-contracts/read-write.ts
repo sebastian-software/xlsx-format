@@ -17,7 +17,7 @@ declare const optionalWriteOptions: WriteOptions | undefined;
 declare const dynamicBookSheets: boolean;
 declare const dynamicBookProps: boolean;
 
-async function verifyReadContracts(): Promise<void> {
+async function verifyReadContracts(): Promise<unknown[]> {
 	const full = await read(bytes);
 	const fullSheets = full.Sheets;
 
@@ -46,7 +46,7 @@ async function verifyReadContracts(): Promise<void> {
 	const invalidMaybeSheets = dynamicSheets.Sheets;
 	const optionalDynamic: ReadResult = await read(bytes, optionalReadOptions);
 
-	void [
+	return [
 		fullSheets,
 		sheetNames.SheetNames,
 		properties.Props,
@@ -63,7 +63,7 @@ async function verifyReadContracts(): Promise<void> {
 	];
 }
 
-async function verifyWriteContracts(): Promise<void> {
+async function verifyWriteContracts(): Promise<unknown[]> {
 	const defaultBytes: Uint8Array = await write(workbook);
 	const xlsxStringModeBytes: Uint8Array = await write(workbook, { type: "string" });
 	const text: string = await write(workbook, { bookType: "csv", type: "string" });
@@ -82,7 +82,7 @@ async function verifyWriteContracts(): Promise<void> {
 	// @ts-expect-error Buffer output is typed portably because browsers return Uint8Array.
 	const invalidPortableBuffer: Buffer = await write(workbook, { type: "buffer" });
 
-	void [
+	return [
 		defaultBytes,
 		xlsxStringModeBytes,
 		text,
@@ -98,4 +98,4 @@ async function verifyWriteContracts(): Promise<void> {
 	];
 }
 
-void [verifyReadContracts, verifyWriteContracts];
+export const readWriteContracts = [verifyReadContracts, verifyWriteContracts];
