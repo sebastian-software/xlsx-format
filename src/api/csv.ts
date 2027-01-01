@@ -416,13 +416,16 @@ function coerceValue(val: string): string | number | boolean {
 }
 
 /**
- * Parse a CSV string into a WorkSheet.
+ * Parse a CSV string into a WorkSheet, ignoring one leading UTF-8 BOM.
  *
  * @param text - CSV text to parse
  * @param opts - Optional: { FS: field separator (default ",") }
  * @returns A WorkSheet with the parsed data
  */
 export function csvToSheet(text: string, opts?: CSV2SheetOpts): WorkSheet {
+	if (text.charCodeAt(0) === 0xfeff) {
+		text = text.slice(1);
+	}
 	const sep = (opts && opts.FS) || ",";
 	const rows = parseCsv(text, sep, opts || {});
 	// Keep blank records visible in the worksheet by giving them a stub cell.

@@ -178,6 +178,21 @@ describe("csv.ts: advanced CSV features", () => {
 		expect(tsv).toContain("1\t2");
 	});
 
+	it("csvToSheet skips the UTF-8 BOM before plain and quoted headers", () => {
+		expect(sheetToJson(csvToSheet("\uFEFFName,Qty\nAlice,3"))).toStrictEqual([{ Name: "Alice", Qty: 3 }]);
+		expect(sheetToJson(csvToSheet('\uFEFF"Last, First","Qty"\n"Alice","3"'))).toStrictEqual([
+			{ "Last, First": "Alice", Qty: 3 },
+		]);
+	});
+
+	it("csvToSheet removes only one initial BOM and preserves embedded marks", () => {
+		expect(sheetToArray(csvToSheet("\uFEFF\uFEFFName,Qty\nAl\uFEFFice,3"))).toStrictEqual([
+			["\uFEFFName", "Qty"],
+			["Al\uFEFFice", 3],
+		]);
+		expect(sheetToArray(csvToSheet(" Name,\uFEFFQty"))).toStrictEqual([[" Name", "\uFEFFQty"]]);
+	});
+
 	it("csvToSheet with tab separator", () => {
 		const ws = csvToSheet("A\tB\n1\t2", { FS: "\t" });
 		const rows = sheetToJson(ws, { header: 1 });
