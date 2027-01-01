@@ -29,6 +29,20 @@ describe("read.ts — input type handling", () => {
 		expect(rows[1]).toContain(2);
 	});
 
+	it("should read CSV headers after a UTF-8 BOM", async () => {
+		const result = await read('\uFEFF"Name","Qty"\n"Alice","3"', { type: "string" });
+		expect(sheetToJson(result.Sheets.Sheet1)).toStrictEqual([{ Name: "Alice", Qty: 3 }]);
+	});
+
+	it("should read UTF-8 CSV bytes as decoded text only", async () => {
+		const bytes = new TextEncoder().encode("\uFEFFName,Qty\nAlice,3");
+		await expect(read(bytes)).rejects.toMatchObject({ code: "UNSUPPORTED" });
+
+		const text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+		const result = await read(text, { type: "string" });
+		expect(sheetToJson(result.Sheets.Sheet1)).toStrictEqual([{ Name: "Alice", Qty: 3 }]);
+	});
+
 	it("should forward the field separator for plain text", async () => {
 		const result = await read("A\tB\n1\t2", { type: "string", FS: "\t" });
 		const rows = sheetToJson(result.Sheets[result.SheetNames[0]], { header: 1 });
